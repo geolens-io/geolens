@@ -164,7 +164,9 @@ def manifest_dataset_fingerprint(dataset: ManifestDataset) -> str:
     An ``upload:`` source counts by its checksum, not its job id, so the same
     file uploaded again matches the entry that published it.
     """
-    payload = dataset.model_dump(mode="json", exclude_none=True)
+    payload = dataset.model_dump(
+        mode="json", exclude_none=True, exclude={"create_only"}
+    )
     for source in payload["sources"]:
         if source["uri"].startswith(UPLOAD_URI_PREFIX):
             source["uri"] = source["checksum"]

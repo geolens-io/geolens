@@ -181,7 +181,8 @@ async def maps_narrowed_first(
     named = {
         dataset.key: dataset
         for dataset in request.datasets
-        if dataset.visibility is not None or dataset.groups is not None
+        if not dataset.create_only
+        and (dataset.visibility is not None or dataset.groups is not None)
     }
     if (
         request.manifest_version != "2"

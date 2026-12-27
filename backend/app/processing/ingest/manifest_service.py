@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -103,6 +104,7 @@ from app.processing.ingest.publication import WriteAccessRevoked
 from app.processing.ingest.manifest_settlement import (
     MANIFEST_KEY_NOT_OWNED as MANIFEST_KEY_NOT_OWNED,
     classify_entry,
+    dataset_key_in_use,
     key_not_owned,
 )
 from app.processing.ingest.manifest_sharing_update import (
@@ -658,10 +660,9 @@ async def _classify_dataset(
     # this key, and nothing inside it may touch the network. The SSRF
     # validation above is deliberately outside it.
     await lock_manifest_key(db, entry.key)
-    if not dry_run:
-        # A preview writes nothing, so it does not settle another caller's
-        # abandoned reservation. The cost is that a dry run can still report
-        # an entry as in flight where an apply would take it.
+    if not dry_run and not entry.create_only:
+        # Previews and create-only entries leave even an abandoned reservation
+        # alone until the stale-job sweep settles it.
         await expire_stale_manifest_reservations(db, entry.key)
 
     in_flight = await latest_in_flight_manifest_job(db, entry.key)
@@ -671,6 +672,16 @@ async def _classify_dataset(
         else None
     )
     job, existing = completed if completed else (in_flight, None)
+    if entry.create_only and job is not None:
+        # Fetched datasets still require access checks. Refuse owners and
+        # non-owners alike before any write so the response reveals only
+        # that the key is in use.
+        with suppress(ManifestEntryRefused):
+            if existing is not None:
+                await _admit_key_dataset(db, existing, user)
+            elif job.created_by == user.id:
+                await _admit_job_dataset(db, job, user)
+        raise dataset_key_in_use()
     upload = prepared.upload
     if upload is not None and upload.credit is not None:
         if in_flight is not None:

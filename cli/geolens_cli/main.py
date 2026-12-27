@@ -821,7 +821,9 @@ def apply_manifest_command(
                 {
                     **({} if dry_run else {"status": "unreadable"}),
                     "error": str(exc),
-                    "guidance": _manifest_apply.build_apply_timeout_message(exc),
+                    "guidance": _manifest_apply.build_apply_timeout_message(
+                        exc, payload
+                    ),
                     "kept_uploads": [str(job_id) for job_id in created_uploads],
                     "ok": False,
                     "path": str(path),
@@ -972,7 +974,9 @@ def apply_manifest_command(
                 )
         _warn_kept_uploads(state, kept)
 
-    report = _manifest_apply.apply_report_payload(path, response)
+    create_only = _manifest_apply.has_create_only_entries(payload)
+    display_response = _manifest_apply.with_create_only_guidance(response, payload)
+    report = _manifest_apply.apply_report_payload(path, display_response)
     if followup_failure:
         reason = {
             EXIT_AUTH: "Access denied",
@@ -991,10 +995,13 @@ def apply_manifest_command(
                 "deferred_maps": "deferred map retry",
                 "cleanup": "upload cleanup",
             }[stage]
-            state.output.info(
-                f"Manifest accepted. {reason} during {step}. "
-                "Save the share links and check these jobs before running apply again."
+            advice = (
+                "Save the share links. Verify the job outcomes and published items "
+                "before retrying."
+                if create_only
+                else "Save the share links and check these jobs before running apply again."
             )
+            state.output.info(f"Manifest accepted. {reason} during {step}. {advice}")
             for result in report["results"]:
                 if isinstance(result, dict) and result.get("job_id"):
                     state.output.info(
@@ -1010,7 +1017,7 @@ def apply_manifest_command(
         _manifest_apply.render_apply_summary(
             state.output.console_stdout,
             path,
-            response,
+            display_response,
         )
 
     if not response.get("accepted", False):
@@ -1031,7 +1038,12 @@ def apply_manifest_command(
                 f"Accept with: geolens refresh {result.get('dataset_id')} "
                 f"--accept-blocked-run {result.get('run_id')}"
             )
-    if not wait and not dry_run and _manifest_apply.deferred_map_keys(response):
+    if (
+        not wait
+        and not dry_run
+        and not create_only
+        and _manifest_apply.deferred_map_keys(response)
+    ):
         state.output.info(
             "Maps answered A052 wait for datasets this request queued. "
             "Run `geolens apply` again once the jobs finish, or use --wait."

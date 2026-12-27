@@ -376,7 +376,8 @@ async def maps_narrowed_first(
     lowering = [
         entry
         for entry in maps
-        if entry.visibility != "public"
+        if not entry.create_only
+        and entry.visibility != "public"
         and (entry.visibility is not None or entry.groups is not None)
     ]
     for entry in lowering if await _may_edit_maps(session, user) else ():

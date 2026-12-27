@@ -126,6 +126,26 @@ async def _reshare(map_id, visibility: str) -> None:
         await other.commit()
 
 
+@pytest.mark.parametrize("dry_run", [True, False])
+@pytest.mark.parametrize("new_map", [True, False], ids=["map", "dataset"])
+async def test_create_only_conflict_leaves_the_map_and_dataset_shared(
+    test_db_session, user, data, new_map, dry_run
+):
+    dataset_id, map_id = await _both(test_db_session, user, data, "internal")
+    result, [on_map], task = await _publish(
+        test_db_session,
+        user,
+        data(visibility="private", create_only=not new_map),
+        _map_entry(visibility="private", create_only=new_map),
+        dry_run=dry_run,
+    )
+    assert _coded(result) == [("A056" if new_map else "A050", "error")]
+    assert _coded(on_map) == [("A050" if new_map else "A052", "error")]
+    task.defer_async.assert_not_awaited()
+    assert await _record(test_db_session, dataset_id) == ("internal", "published")
+    assert await _level(test_db_session, map_id) == "internal"
+
+
 @pytest.mark.parametrize("before", ["internal", "public"])
 async def test_one_publish_makes_the_dataset_and_its_map_private(
     test_db_session, user, data, before

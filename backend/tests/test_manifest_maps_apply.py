@@ -998,7 +998,32 @@ async def test_one_maps_failed_write_leaves_the_other_maps_written(
     assert await _count(test_db_session, MapLayer, "qgis-map-a", "qgis-map-b") == 1
 
 
-async def test_applies_of_one_key_wait_for_its_lock(test_db_session, clean_tables):
+async def test_create_only_map_refusal_leaves_the_next_map_free_to_publish(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    layer = _layer(dataset_id=str(await _dataset(test_db_session, admin.id)))
+    entry = _map("already-used", layer, create_only=True)
+    [created] = (await _apply(test_db_session, admin, entry)).maps
+    assert created.action == "create"
+    changed = {**entry, "name": "Changed"}
+    other = _map("still-free", layer, create_only=True)
+
+    for dry_run in (True, False):
+        response = await _apply(test_db_session, admin, changed, other, dry_run=dry_run)
+        refused, new = response.maps
+        assert response.accepted and new.action == "create"
+        assert (refused.action, refused.map_id) == ("error", None)
+        assert _codes(refused) == [("A050", "error", None)]
+        assert refused.messages[0].fix
+        assert (await _map_row(test_db_session, created.map_id)).name == entry["name"]
+    assert await _count(test_db_session, Map, "still-free") == 1
+
+
+@pytest.mark.parametrize("create_only", [False, True])
+async def test_applies_of_one_key_wait_for_its_lock(
+    test_db_session, clean_tables, create_only
+):
     import app.core.db as db_module
 
     admin = await _admin(test_db_session)
@@ -1018,7 +1043,11 @@ async def test_applies_of_one_key_wait_for_its_lock(test_db_session, clean_table
             _apply(
                 test_db_session,
                 admin,
-                _map("qgis-map-race", _layer(dataset_id=str(dataset_id))),
+                _map(
+                    "qgis-map-race",
+                    _layer(dataset_id=str(dataset_id)),
+                    create_only=create_only,
+                ),
             )
         )
         waiting = 0
@@ -1035,7 +1064,12 @@ async def test_applies_of_one_key_wait_for_its_lock(test_db_session, clean_table
         await holder.commit()
 
     [result] = (await apply).maps
-    assert result.action == "update"
+    if create_only:
+        assert (result.action, result.map_id) == ("error", None)
+        assert _codes(result) == [("A050", "error", None)]
+        assert await _count(test_db_session, MapLayer, "qgis-map-race") == 0
+    else:
+        assert result.action == "update"
     assert await _count(test_db_session, Map, "qgis-map-race") == 1
 
 

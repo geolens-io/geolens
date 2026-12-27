@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import UUID
 
 import typer
 from rich.console import Console
@@ -103,8 +104,7 @@ def compute_manifest_apply_timeout(entry_count: int) -> float:
     command's ``--timeout``/``GEOLENS_MANIFEST_APPLY_TIMEOUT``) overrides it.
 
     A count above 100 still computes linearly; the backend rejects it on its own
-    schema validation. A count below 1 is coerced to 1 so a malformed count
-    still returns at least the base budget.
+    schema validation. A maps-only request gets the same budget as one dataset.
     """
     entry_count = max(1, entry_count)
     per_entry = (
@@ -115,12 +115,10 @@ def compute_manifest_apply_timeout(entry_count: int) -> float:
 
 
 def _entry_count(payload: Mapping[str, Any]) -> int:
-    """The number of dataset entries in an apply payload, for
-    ``compute_manifest_apply_timeout``. 1 if ``datasets`` is missing or
-    malformed; schema validation already rejects that before this POSTs."""
-    datasets = payload.get("datasets")
+    """Count submitted datasets. A maps-only v2 request can omit datasets."""
+    datasets = payload.get("datasets", [])
     if isinstance(datasets, Sequence) and not isinstance(datasets, (str, bytes)):
-        return max(1, len(datasets))
+        return len(datasets)
     return 1
 
 
@@ -391,20 +389,59 @@ def post_manifest_apply(
     return dict(parsed)
 
 
-def build_apply_timeout_message(exc: ManifestApplyTimeout) -> str:
-    """Human-readable explanation for a batch-aware apply timeout.
+def has_create_only_entries(document: Mapping[str, Any]) -> bool:
+    """Whether a validated v2 manifest requests create-only publishing."""
+    return document.get("manifest_version") == "2" and any(
+        entry.get("create_only") is True
+        for group in ("datasets", "maps")
+        for entry in document.get(group) or []
+    )
 
-    The CLI giving up does not stop the server, which
-    reserves each entry before fetching, so a re-apply attaches or skips.
-    """
+
+_CREATE_ONLY_CONFLICT = (
+    "A050 tells you the key is occupied. Check whether it belongs to this "
+    "attempt or another publish before choosing a new key."
+)
+_VERIFY_PUBLISH = (
+    "Verify the jobs and published items in GeoLens. Use `geolens status --job <id>` "
+    "to check a known job and find its dataset ID when available."
+)
+_MAP_ONLY_RETRY = (
+    "Resolve any dataset errors and confirm which maps this attempt published. "
+    "If any maps still need publishing, wait for their datasets to be ready, "
+    "then apply a v2 manifest with `datasets: []` and only those maps. "
+    "Use the verified `dataset_id` in place of `dataset_key` for each layer "
+    "and keep each map's `create_only` setting."
+)
+
+
+def build_apply_timeout_message(
+    exc: ManifestApplyTimeout, payload: Mapping[str, Any] | None = None
+) -> str:
+    """Human-readable explanation for a batch-aware apply timeout."""
     budget_phrase = (
         "with no client-side timeout"
         if exc.budget is None
         else f"after {exc.budget:.0f}s"
     )
-    return (
+    prefix = (
         f"Manifest apply timed out {budget_phrase} "
-        f"({exc.entry_count} dataset(s) submitted). The server does "
+        f"({exc.entry_count} dataset(s) submitted)."
+    )
+    if payload is not None and has_create_only_entries(payload):
+        if payload.get("dry_run") is True:
+            return f"{prefix} Retry the preview with a larger --timeout."
+        guidance = (
+            f"{prefix} The server may still be applying entries. "
+            f"{_CREATE_ONLY_CONFLICT} A dry run shows what would happen now."
+        )
+        if payload.get("datasets"):
+            guidance += f" {_VERIFY_PUBLISH}"
+        if payload.get("maps"):
+            guidance += f" {_MAP_ONLY_RETRY}"
+        return guidance
+    return (
+        f"{prefix} The server does "
         "NOT stop applying when this request does -- it keeps "
         "processing the manifest sequentially. Every entry it has "
         "reached is recorded before its source is downloaded, so "
@@ -420,15 +457,12 @@ def build_apply_timeout_message(exc: ManifestApplyTimeout) -> str:
 def attempt_apply_timeout_status_check(
     client: Any, payload: Mapping[str, Any]
 ) -> dict[str, Any] | None:
-    """Best-effort dry-run follow-up after a ``ManifestApplyTimeout``, to
-    report which entries the server had already reached. Returns ``None`` if
-    the follow-up itself failed or timed out.
+    """Preview how the server would classify each entry after an apply timeout.
 
-    ``dry_run=True`` on this endpoint classifies every entry
-    (create/update/skip_complete/skip_in_flight) without downloading or queuing
-    anything. An entry still being staged holds a reservation and classifies
-    ``skip_in_flight``, so absence from the answer means the server had not
-    reached it. Bounded by ``MANIFEST_APPLY_STATUS_CHECK_TIMEOUT_SECONDS``.
+    The dry run never downloads or queues anything. A create-only entry can
+    report A050 for a key reserved by this attempt or another publish. The
+    follow-up is bounded by ``MANIFEST_APPLY_STATUS_CHECK_TIMEOUT_SECONDS`` and
+    returns ``None`` if it fails.
 
     Side-effect-free (no ``output`` printing) so a ``--json`` caller can build
     one structured payload; ``report_apply_timeout`` is the human-mode wrapper.
@@ -440,11 +474,12 @@ def attempt_apply_timeout_status_check(
     status_payload = dict(payload)
     status_payload["dry_run"] = True
     try:
-        return post_manifest_apply(
+        status = post_manifest_apply(
             client,
             status_payload,
             timeout=MANIFEST_APPLY_STATUS_CHECK_TIMEOUT_SECONDS,
         )
+        return with_create_only_guidance(status, payload)
     except (ManifestApplyTimeout, ManifestApplyRequestError, typer.Exit, Exception):
         return None
 
@@ -463,18 +498,22 @@ def report_apply_timeout(
     ``output.error()``/``output.warn()``; main.py's json branch calls
     ``attempt_apply_timeout_status_check`` directly.
     """
-    output.error(build_apply_timeout_message(exc))
+    output.error(build_apply_timeout_message(exc, payload))
     status = attempt_apply_timeout_status_check(client, payload)
     if status is None:
-        output.warn(
+        warning = (
             "Could not retrieve a completion status for this manifest "
             "right now (the status check itself failed or timed out "
-            f"after {MANIFEST_APPLY_STATUS_CHECK_TIMEOUT_SECONDS:.0f}s). "
-            "Re-running the same command is still the way forward: the "
-            "server records each entry before downloading its source, "
-            "so a re-apply attaches to one still being staged rather "
-            "than queueing it again."
+            f"after {MANIFEST_APPLY_STATUS_CHECK_TIMEOUT_SECONDS:.0f}s)."
         )
+        if not has_create_only_entries(payload):
+            warning += (
+                " Re-running the same command is still the way forward: the "
+                "server records each entry before downloading its source, "
+                "so a re-apply attaches to one still being staged rather "
+                "than queueing it again."
+            )
+        output.warn(warning)
     return status
 
 
@@ -543,6 +582,52 @@ _DEFERRED_MAP_CODE = "A052"
 _LOWERED_MAP_CODE = "A077"
 
 
+def with_create_only_guidance(
+    response: dict[str, Any], document: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Give protected publishes retry advice in the existing result messages."""
+    if not has_create_only_entries(document):
+        return response
+    guided = copy.deepcopy(response)
+    for entries, results, result_key in (
+        ("datasets", "results", "dataset_key"),
+        ("maps", "maps", "map_key"),
+    ):
+        protected = {
+            entry["key"]
+            for entry in document.get(entries) or []
+            if entry.get("create_only") is True
+        }
+        items = guided.get(results)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict) or not isinstance(item.get("messages"), list):
+                continue
+            key = item.get(result_key)
+            for message in item["messages"]:
+                if not isinstance(message, dict):
+                    continue
+                if (
+                    message.get("code") == "A050"
+                    and isinstance(key, str)
+                    and key in protected
+                ):
+                    message["fix"] = _CREATE_ONLY_CONFLICT
+                if (
+                    results == "maps"
+                    and document.get("dry_run") is not True
+                    and message.get("code") == _DEFERRED_MAP_CODE
+                    and message.get("severity") == "error"
+                ):
+                    message["fix"] = (
+                        f"{_VERIFY_PUBLISH} {_MAP_ONLY_RETRY} "
+                        "Use --wait on the first apply of new datasets and their "
+                        "maps to retry deferred maps after all dataset entries succeed."
+                    )
+    return guided
+
+
 def deferred_map_keys(response: Mapping[str, Any]) -> list[str]:
     """Keys of maps the server held back until their datasets finish (A052)."""
 
@@ -563,6 +648,67 @@ def _entry_succeeded(result: Mapping[str, Any]) -> bool:
     if status is not None:
         return status == "complete"
     return result.get("action") == "skip"
+
+
+def _created_dataset_id(key: str, results: Sequence[Mapping[str, Any]]) -> str | None:
+    matches = [result for result in results if result.get("dataset_key") == key]
+    if len(matches) != 1:
+        return None
+    result = matches[0]
+    dataset_id = result.get("dataset_id")
+    if (
+        result.get("action") != "create"
+        or result.get("final_status") != "complete"
+        or not result.get("job_id")
+        or not isinstance(dataset_id, str)
+    ):
+        return None
+    try:
+        parsed = UUID(dataset_id)
+    except ValueError:
+        return None
+    return dataset_id if str(parsed) == dataset_id.lower() else None
+
+
+def _maps_for_retry(
+    document: Mapping[str, Any], keys: set[str], results: Sequence[Mapping[str, Any]]
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    deferred = [
+        item
+        for item in document.get("maps") or []
+        if isinstance(item, Mapping) and item.get("key") in keys
+    ]
+    if not all(_entry_succeeded(result) for result in results):
+        reason = (
+            "a dataset entry in this run did not succeed"
+            if has_create_only_entries(document)
+            else "a dataset in this run did not finish; run apply again once it does"
+        )
+        return [], {item["key"]: reason for item in deferred}
+
+    # A key can be reused while another job finishes. Bind every protected
+    # layer to the dataset this publish created, or hold back its whole map.
+    created = {
+        entry["key"]: _created_dataset_id(entry["key"], results)
+        for entry in document.get("datasets") or []
+        if entry.get("create_only") is True
+    }
+    ready = []
+    reasons = {}
+    for item in deferred:
+        retry = copy.deepcopy(dict(item))
+        for layer in retry["layers"]:
+            key = layer.get("dataset_key")
+            if key not in created:
+                continue
+            if created[key] is None:
+                reasons[item["key"]] = f"could not confirm the dataset ID for {key}"
+                break
+            del layer["dataset_key"]
+            layer["dataset_id"] = created[key]
+        else:
+            ready.append(retry)
+    return ready, reasons
 
 
 def _valid_retry_map(item: Mapping[str, Any]) -> bool:
@@ -637,27 +783,16 @@ def retry_deferred_maps(
     The maps are sent only when every dataset entry in this run completed;
     otherwise each keeps its A052 result with a ``not_retried`` reason. The request has the
     document's request-level fields, no datasets and only those maps, so nothing
-    is uploaded or queued again. Returns the merged response and an exit code.
+    is uploaded or queued again. A map that names a create-only dataset from
+    this run waits unless its job confirmed the dataset ID.
+    Returns the merged response and an exit code.
     A failed request or malformed result sets a nonzero exit code. Affected maps
     retain their A052 result with a ``not_retried`` reason and any recovered links.
     """
     merged = dict(response)
     results = [r for r in response.get("results") or [] if isinstance(r, Mapping)]
     keys = set(deferred_map_keys(response))
-    to_send = [
-        item
-        for item in document.get("maps") or []
-        if isinstance(item, Mapping) and item.get("key") in keys
-    ]
-    reasons: dict[str, str] = {}
-    if not all(_entry_succeeded(result) for result in results):
-        reasons = {
-            str(item["key"]): (
-                "a dataset in this run did not finish; run apply again once it does"
-            )
-            for item in to_send
-        }
-        to_send = []
+    to_send, reasons = _maps_for_retry(document, keys, results)
     final: dict[str, Mapping[str, Any]] = {}
     failure = 0
     if to_send:
@@ -666,18 +801,18 @@ def retry_deferred_maps(
             for name in ("manifest_version", "client", "catalog", "public_fallback")
             if name in document
         }
-        request.update(datasets=[], maps=copy.deepcopy(to_send), dry_run=False)
+        request.update(datasets=[], maps=to_send, dry_run=False)
         try:
             again = post_manifest_apply(client, request, timeout=timeout)
-            final, reasons = _retry_map_results(again, {m["key"] for m in to_send})
-            if reasons:
+            final, errors = _retry_map_results(again, {m["key"] for m in to_send})
+            if errors:
+                reasons.update(errors)
                 failure = EXIT_SERVER
         except (ManifestApplyRequestError, ManifestApplyTimeout, typer.Exit) as exc:
             failure = int(exc.exit_code or EXIT_GENERIC)
             # Server error text can echo a link from the accepted report.
-            reasons = {
-                m["key"]: "retry failed: the request did not complete" for m in to_send
-            }
+            for item in to_send:
+                reasons[item["key"]] = "retry failed: the request did not complete"
     merged["maps"] = [
         _with_retry_outcome(m, final, reasons) for m in response.get("maps") or []
     ]
@@ -743,8 +878,6 @@ def wait_for_apply_jobs(
     ``ApplyWaitFailed`` when a job's status can't be read, with the outcomes and
     run ids known by then.
     """
-    from uuid import UUID
-
     from . import refresh as _refresh
 
     active_client = client

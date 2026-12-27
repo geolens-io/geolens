@@ -14,7 +14,7 @@ import yaml
 
 from geolens_cli import manifest_apply as _manifest_apply
 from geolens_cli import publish as publish_module
-from geolens_cli._sdk_helpers import EXIT_SERVER, EXIT_USAGE
+from geolens_cli._sdk_helpers import EXIT_NETWORK, EXIT_SERVER, EXIT_USAGE
 from geolens_cli.main import AppState, _upload_manifest_sources, app
 from geolens_cli.manifest import (
     load_manifest,
@@ -754,6 +754,13 @@ def _document_with_map() -> dict[str, Any]:
     )
 
 
+def _create_only_document_with_map() -> dict[str, Any]:
+    document = _document_with_map()
+    document["datasets"][0]["create_only"] = True
+    document["maps"][0]["create_only"] = True
+    return document
+
+
 @pytest.mark.parametrize(
     ("failure", "code"),
     [(403, 3), (503, 5), ("connect", 4), ("interrupt", 130), ("malformed", 5)],
@@ -954,11 +961,31 @@ def test_interrupt_keeps_confirmed_cancellations_separate_from_unknown_ones(
     assert report["uncancelled_uploads"] == [str(second)]
 
 
+@pytest.mark.parametrize("create_only", [False, True])
+@pytest.mark.parametrize("map_create_only", [False, True])
 def test_wait_resubmits_only_deferred_maps_and_reports_their_final_result(
-    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
+    runner,
+    tmp_xdg_home,
+    tmp_path,
+    monkeypatch,
+    uploads,
+    cancels,
+    create_only,
+    map_create_only,
 ) -> None:
-    first = _response(maps=[A052_MAP])
-    final_map = {**MAP_RESULT, "map_key": "overview", "action": "create"}
+    from geolens_cli import refresh
+
+    published = {
+        **A052_MAP,
+        "map_key": "already-published",
+        "map_id": str(UUID(int=2)),
+        "action": "create",
+        "messages": [],
+        "styling": "applied",
+        "visibility": "private",
+    }
+    first = _response(maps=[A052_MAP, published])
+    final_map = {**published, "map_key": "overview", "map_id": str(UUID(int=4))}
     bodies = [
         first,
         {"accepted": True, "dry_run": False, "results": [], "maps": [final_map]},
@@ -975,24 +1002,51 @@ def test_wait_resubmits_only_deferred_maps_and_reports_their_final_result(
     sdk.credential_kind = "token"
     sdk.credential_provenance = None
     monkeypatch.setattr("geolens_cli.main._require_wait_sdk", lambda state: None)
+    created_id = str(UUID(int=5))
     monkeypatch.setattr(
-        "geolens_cli.manifest_apply.wait_for_apply_jobs",
-        lambda client, response, **kw: {
-            **response,
-            "results": [{**r, "final_status": "complete"} for r in response["results"]],
-        },
+        refresh,
+        "wait_for_refresh",
+        lambda client, job_id, **kw: refresh.RefreshPollResult(
+            status="complete", dataset_id=created_id
+        ),
     )
     monkeypatch.setattr(AppState, "active_instance", lambda _self: "https://x")
-    path = _write_manifest(tmp_path, _document_with_map())
+    document = _document_with_map()
+    document["datasets"][0]["create_only"] = create_only
+    overview = document["maps"][0]
+    overview["create_only"] = map_create_only
+    overview["layers"] += [
+        {"key": "labels", "dataset_key": "roads", "visible": False},
+        {"key": "rivers", "dataset_key": "rivers"},
+        {"key": "parks", "dataset_id": str(UUID(int=3))},
+    ]
+    document["maps"].append(
+        {
+            **document["maps"][0],
+            "key": "already-published",
+            "name": "Parks",
+            "layers": [{"key": "parks", "dataset_id": str(UUID(int=3))}],
+        }
+    )
+    path = _write_manifest(tmp_path, document)
 
     result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
 
     assert result.exit_code == 0, result.output
-    second = posted[1]
+    first, second = posted
+    assert first["datasets"][0].get("create_only", False) is create_only
+    assert first["maps"] == document["maps"]
     assert second["datasets"] == [] and second["dry_run"] is False
-    assert [m["key"] for m in second["maps"]] == ["overview"]
+    expected = dict(overview)
+    if create_only:
+        expected["layers"] = [
+            {"key": "l", "dataset_id": created_id},
+            {"key": "labels", "dataset_id": created_id, "visible": False},
+            *overview["layers"][2:],
+        ]
+    assert second["maps"] == [expected]
     assert second["client"] == {"id": "geolens-cli", "version": "1.0.0"}
-    assert json.loads(result.stdout)["maps"][0]["action"] == "create"
+    assert json.loads(result.stdout)["maps"] == [final_map, published]
     assert len(uploads) == 1
 
 
@@ -1007,6 +1061,56 @@ def test_without_wait_a052_stays_and_says_to_run_again(
     assert result.exit_code == 1
     assert "A052" in result.output
     assert "once the jobs finish" in result.output
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+@pytest.mark.parametrize("protected_group", ["datasets", "maps"])
+def test_without_wait_create_only_a052_advises_a_verified_map_only_retry(
+    runner,
+    tmp_xdg_home,
+    tmp_path,
+    monkeypatch,
+    uploads,
+    cancels,
+    json_mode,
+    protected_group,
+) -> None:
+    deferred = {
+        **A052_MAP,
+        "messages": [
+            {
+                **A052_MAP["messages"][0],
+                "fix": "Publish again once the dataset is ready.",
+            }
+        ],
+    }
+    sdk = _install_sdk(monkeypatch, _response(maps=[deferred]))
+    document = _document_with_map()
+    document[protected_group][0]["create_only"] = True
+    path = _write_manifest(tmp_path, document)
+    args = ["apply", str(path)]
+
+    result = runner.invoke(app, ["--json", *args] if json_mode else args)
+
+    assert result.exit_code == 1, result.output
+    assert len(sdk.client.httpx_client.calls) == 1
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["results"][0]["job_id"] == str(JOB_ID)
+        message = report["maps"][0]["messages"][0]
+        assert message["code"] == "A052"
+        guidance = message["fix"]
+    else:
+        assert "A052" in result.stdout
+        guidance = result.stdout
+    assert "geolens status --job <id>" in guidance
+    assert "confirm which maps this attempt published" in guidance
+    assert "datasets: []" in guidance
+    assert "verified `dataset_id`" in guidance
+    assert "keep each map's `create_only` setting" in guidance
+    assert "Use --wait on the first apply" in guidance
+    assert "Publish again once the dataset is ready" not in result.output
+    assert "Run `geolens apply` again" not in result.output
 
 
 def test_printed_v2_schema_accepts_the_cli_template_and_wire_schema_does_not(
@@ -1076,6 +1180,47 @@ FINAL_MAP = {**MAP_RESULT, "map_key": "overview", "action": "create"}
 SECOND = {"accepted": True, "dry_run": False, "results": [], "maps": [FINAL_MAP]}
 
 
+@pytest.mark.parametrize(
+    "results",
+    [
+        [],
+        [_entry()],
+        [_entry(dataset_id="invalid")],
+        [_entry(dataset_id="00000000-0000-0000-0000-00000000000-5")],
+        [_entry(dataset_id=[str(UUID(int=5))])],
+        [_entry(job_id=None, dataset_id=str(UUID(int=5)))],
+        [_entry(dataset_id=str(UUID(int=5))), _entry(dataset_id=str(UUID(int=6)))],
+        [_entry(action="skip", dataset_id=str(UUID(int=5)))],
+    ],
+)
+def test_wait_without_confirmed_create_id_holds_only_maps_using_that_key(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, results
+) -> None:
+    document = _create_only_document_with_map()
+    other = {
+        "key": "other",
+        "name": "Other",
+        "layers": [{"key": "parks", "dataset_id": str(UUID(int=3))}],
+    }
+    document["maps"].append(other)
+    first = _response(
+        results=results, maps=[A052_MAP, {**A052_MAP, "map_key": "other"}]
+    )
+    published = {**FINAL_MAP, "map_key": "other"}
+    _, posted = _wait_setup(monkeypatch, [first, {**SECOND, "maps": [published]}])
+    path = _write_manifest(tmp_path, document)
+
+    result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
+
+    assert result.exit_code == 1, result.output
+    assert posted[1]["maps"] == [other]
+    held, retried = json.loads(result.stdout)["maps"]
+    assert retried == published
+    assert "roads" in held["not_retried"]
+    assert held["messages"][0]["code"] == "A052"
+    assert "verified `dataset_id`" in held["messages"][0]["fix"]
+
+
 def test_pending_skip_waits_for_original_then_retries_map_and_cancels_only_spare(
     runner, tmp_xdg_home, tmp_path, monkeypatch, uploads
 ) -> None:
@@ -1125,15 +1270,17 @@ def test_pending_skip_waits_for_original_then_retries_map_and_cancels_only_spare
     assert report["cancelled_uploads"] == [str(JOB_ID)]
 
 
+@pytest.mark.parametrize("create_only", [False, True])
 def test_a_map_whose_dataset_failed_is_not_resubmitted(
-    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, cancels, create_only
 ) -> None:
     _sdk, posted = _wait_setup(
         monkeypatch,
         [_response(maps=[A052_MAP]), SECOND],
         wait_results={"final_status": "failed"},
     )
-    path = _write_manifest(tmp_path, _document_with_map())
+    document = _create_only_document_with_map() if create_only else _document_with_map()
+    path = _write_manifest(tmp_path, document)
 
     result = runner.invoke(app, ["--json", "apply", "--wait", str(path)])
 
@@ -1141,7 +1288,12 @@ def test_a_map_whose_dataset_failed_is_not_resubmitted(
     assert result.exit_code == 1
     maps = json.loads(result.stdout)["maps"]
     assert maps[0]["messages"][0]["code"] == "A052"
-    assert "a dataset in this run did not finish" in maps[0]["not_retried"]
+    reason = maps[0]["not_retried"]
+    if create_only:
+        assert reason == "a dataset entry in this run did not succeed"
+        assert "Resolve any dataset errors" in maps[0]["messages"][0]["fix"]
+    else:
+        assert "a dataset in this run did not finish" in reason
 
 
 def test_one_failed_entry_with_no_dataset_id_holds_back_a_map_naming_it_by_id(
@@ -1606,6 +1758,112 @@ def _post_raises(monkeypatch, exc: BaseException) -> None:
         )
 
     monkeypatch.setattr("geolens_cli.manifest_apply.post_manifest_apply", post)
+
+
+@pytest.mark.parametrize("json_mode", [False, True])
+@pytest.mark.parametrize("status_available", [False, True])
+def test_create_only_timeout_advises_verifying_outcome_before_retry(
+    runner,
+    tmp_xdg_home,
+    tmp_path,
+    monkeypatch,
+    uploads,
+    cancels,
+    json_mode,
+    status_available,
+) -> None:
+    import httpx
+
+    status = _response(
+        accepted=False,
+        dry_run=True,
+        results=[
+            _entry(
+                action="error",
+                job_id=None,
+                messages=[
+                    {
+                        "code": "A050",
+                        "severity": "error",
+                        "message": "This dataset key is already in use.",
+                        "fix": "Use a different key for the new dataset.",
+                    }
+                ],
+            )
+        ],
+    )
+    sdk = _install_sdk(monkeypatch, status)
+    posted = []
+
+    def post(**kwargs: Any) -> FakeResponse:
+        posted.append(kwargs["json"])
+        if kwargs["json"]["dry_run"] and status_available:
+            return FakeResponse(200, status)
+        raise httpx.ReadTimeout("slow")
+
+    sdk.client.httpx_client.post = post
+    path = _write_manifest(tmp_path, _create_only_document_with_map())
+    args = ["apply", str(path)]
+
+    result = runner.invoke(app, ["--json", *args] if json_mode else args)
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    assert cancels == []
+    assert [body["dry_run"] for body in posted] == [False, True]
+    assert posted[1]["datasets"][0]["create_only"] is True
+    assert posted[1]["maps"][0]["create_only"] is True
+    if json_mode:
+        report = json.loads(result.stdout)
+        assert report["status"] == "unreadable"
+        assert report["kept_uploads"] == [str(JOB_ID)]
+        assert (report["status_check"] is not None) is status_available
+        guidance = report["guidance"]
+    else:
+        guidance = result.output
+        assert "Kept upload(s)" in guidance and str(JOB_ID) in guidance
+        assert ("Could not retrieve a completion status" in guidance) == (
+            not status_available
+        )
+    assert "server may still be applying entries" in guidance
+    assert "A050 tells you the key is occupied" in guidance
+    assert "before choosing a new key" in guidance
+    assert "geolens status --job <id>" in guidance
+    assert "confirm which maps this attempt published" in guidance
+    assert "datasets: []" in guidance
+    assert "attaches" not in result.output
+    assert "Re-running the same command" not in result.output
+    assert "Use a different key for the new dataset" not in result.output
+
+
+@pytest.mark.parametrize("maps_only", [False, True])
+def test_create_only_timeout_limits_retry_advice_to_submitted_entries(
+    runner, tmp_xdg_home, tmp_path, monkeypatch, uploads, maps_only
+) -> None:
+    import httpx
+
+    def post(**kwargs: Any) -> FakeResponse:
+        raise httpx.ReadTimeout("slow")
+
+    sdk = _install_sdk(monkeypatch, _response())
+    sdk.client.httpx_client.post = post
+    document = _create_only_document_with_map()
+    del document["datasets" if maps_only else "maps"]
+    path = _write_manifest(tmp_path, document)
+
+    result = runner.invoke(app, ["--json", "apply", str(path)])
+
+    assert result.exit_code == EXIT_NETWORK, result.output
+    report = json.loads(result.stdout)
+    guidance = report["guidance"]
+    if maps_only:
+        assert "0 dataset(s) submitted" in report["error"]
+        assert "geolens status --job" not in guidance
+        assert "If any maps still need publishing" in guidance
+        assert "datasets: []" in guidance
+    else:
+        assert "geolens status --job <id>" in guidance
+        assert "maps" not in guidance
+        assert "datasets: []" not in guidance
 
 
 @pytest.mark.parametrize("json_mode", [True, False])

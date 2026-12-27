@@ -6,6 +6,7 @@ from typing import Any, TypeVar, TYPE_CHECKING
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..types import UNSET, Unset
 
 from typing import cast
 
@@ -35,6 +36,8 @@ class CapabilitiesResponse:
         status_order (list[str]): Dataset workflow statuses, from first to last.
         rate_limits (CapabilitiesRateLimits):
         me (CapabilitiesMe | None): The caller's account. Present only with credentials.
+        publish_create_only (bool | Unset): Supports create_only on version 2 manifest datasets and maps. Default:
+            False.
     """
 
     server: CapabilitiesServer
@@ -46,6 +49,7 @@ class CapabilitiesResponse:
     status_order: list[str]
     rate_limits: CapabilitiesRateLimits
     me: CapabilitiesMe | None
+    publish_create_only: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -81,6 +85,8 @@ class CapabilitiesResponse:
         else:
             me = self.me
 
+        publish_create_only = self.publish_create_only
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -96,6 +102,8 @@ class CapabilitiesResponse:
                 "me": me,
             }
         )
+        if publish_create_only is not UNSET:
+            field_dict["publish_create_only"] = publish_create_only
 
         return field_dict
 
@@ -159,6 +167,8 @@ class CapabilitiesResponse:
 
         me = _parse_me(d.pop("me"))
 
+        publish_create_only = d.pop("publish_create_only", UNSET)
+
         capabilities_response = cls(
             server=server,
             publish_contract=publish_contract,
@@ -169,6 +179,7 @@ class CapabilitiesResponse:
             status_order=status_order,
             rate_limits=rate_limits,
             me=me,
+            publish_create_only=publish_create_only,
         )
 
         capabilities_response.additional_properties = d

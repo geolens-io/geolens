@@ -29,6 +29,7 @@ from app.platform.record_audience import VISIBILITY_ORDER
 from app.platform.refresh.models import DatasetRefreshRun
 from app.platform.refresh.service import create_pending_run
 from app.processing.ingest.manifest_links import level_with_groups
+from app.processing.ingest.manifest_service import MANIFEST_KEY_NOT_OWNED
 from app.processing.ingest.manifest_sharing_update import (
     SHARING_CHANGED,
     SHARING_NARROWED,
@@ -130,6 +131,28 @@ async def _share_in_geolens(client, headers, dataset_id, *groups) -> None:
         headers=headers,
     )
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.parametrize("changes", [{}, {"title": "Changed"}], ids=["same", "changed"])
+async def test_create_only_never_restores_sharing_or_replaces_the_dataset(
+    client, admin_auth_header, test_db_session, clean_tables, changes
+):
+    _stage_fixture()
+    user = await _admin(test_db_session)
+    added = await _group(test_db_session, user.id)
+    entry = _entry("restore-create-only", visibility="private", groups=[])
+    dataset_id = await _published_v2(test_db_session, user, entry)
+    await _set_record(test_db_session, dataset_id, "private", "published")
+    await _share_in_geolens(client, admin_auth_header, dataset_id, added)
+    before = await _state(test_db_session, dataset_id)
+
+    result, task = await _queue_update(
+        test_db_session, user, {**entry, **changes, "create_only": True}
+    )
+
+    assert (result.action, _codes(result)) == ("error", ["A050"])
+    task.defer_async.assert_not_awaited()
+    assert await _state(test_db_session, dataset_id) == before
 
 
 async def test_a_group_added_in_geolens_is_removed_by_the_same_publish(
@@ -872,26 +895,58 @@ async def test_a_publish_that_recorded_no_data_version_counts_as_changed(
     task.defer_async.assert_not_awaited()
 
 
+@pytest.mark.parametrize(
+    "create_only, pending_owner",
+    [(False, None), (True, None), (True, "caller"), (True, "other")],
+)
 async def test_another_owners_sharing_is_not_restored(
-    test_db_session, clean_tables, people
+    test_db_session, clean_tables, people, create_only, pending_owner
 ):
     _stage_fixture()
     user = await _admin(test_db_session)
     entry = _entry(f"restore-owner-{uuid.uuid4().hex[:6]}", visibility="private")
     dataset_id = await _published_v2(test_db_session, user, entry)
+    if pending_owner is not None:
+        job = await _in_flight(test_db_session, user, entry, reupload=True)
+        job.status = "pending"
+        job.dataset_id = dataset_id
+        if pending_owner == "other":
+            job.created_by = people["target"]
+        await test_db_session.commit()
     user_id = user.id
     await _set_record(test_db_session, dataset_id, "public", "published")
     await _commit(_transfer_dataset(dataset_id, people["target"]))
+    if create_only:
+        message = "This dataset key is already in use."
+        fix = "Use a different key for the new dataset."
+    else:
+        message = MANIFEST_KEY_NOT_OWNED
+        fix = (
+            "Publish as new with a new key, or ask an admin to transfer "
+            "the dataset to you."
+        )
+
     try:
         for dry_run in (True, False):
-            result, _task = await _queue_update(
+            result, task = await _queue_update(
                 test_db_session,
                 await _admin(test_db_session),
-                entry,
+                {**entry, "create_only": create_only},
                 dry_run=dry_run,
             )
 
-            assert (result.action, _codes(result)) == ("error", ["A050"]), result
+            assert (result.action, result.message, result.errors) == (
+                "error",
+                message,
+                [message],
+            ), result
+            assert [
+                (m.code, m.severity, m.message, m.fix) for m in result.messages
+            ] == [("A050", "error", message, fix)]
+            assert result.dataset_id is result.job_id is result.run_id is None
+            assert result.visibility is result.links is result.groups is None
+            assert not result.job_pending
+            task.defer_async.assert_not_awaited()
             assert await _record(test_db_session, dataset_id) == ("public", "published")
     finally:
         await _commit(_transfer_dataset(dataset_id, user_id))
