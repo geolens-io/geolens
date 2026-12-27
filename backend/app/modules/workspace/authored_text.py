@@ -182,14 +182,10 @@ def _continued_until(text: str, start: int, close: int) -> int:
         host = re.split(r"[/?#]", address, maxsplit=1)[0].rpartition("@")[2]
         if _complete_host(host):
             return close
-    # Prose can follow a Markdown target without a space. Another unmatched
-    # closer or a credential delimiter can still make this one part of a token.
+    # A later parenthesis can close the surrounding sentence. Only evidence
+    # of a continuing credential overrides a balanced Markdown destination.
     marker = max(text.rfind("@", close, end), text.rfind("=", close, end))
-    if (
-        marker < 0
-        and _target_closer(text, start) == ")"
-        and text.count("(", close + 1, end) >= text.count(")", close + 1, end)
-    ):
+    if marker < 0 and _target_closer(text, start) == ")":
         return close
     last = text.rfind(text[close], close, end)
     if last > close:
@@ -229,19 +225,16 @@ def _address_end(
     """
     opened, opener = _link_opener(text, start)
     closer = _CLOSERS.get(opener)
+    markdown = text.endswith("](", 0, opened)
     continued_until = after_scheme
     sentence_end = None
     in_query = False
     separator = None
-    for i in range(after_scheme, len(text)):
+    end = len(text)
+    for i in range(after_scheme, end):
         char = text[i]
         if char.isspace():
-            if (
-                not depth
-                and text.endswith("](", 0, opened)
-                and _MARKDOWN_TITLE_RE.match(text, i)
-            ):
-                return separator or sentence_end or i, True, depth
+            end = i
             break
         if char in ",;" and _WITH_HOST_RE.match(text, i + 1):
             if not in_query:
@@ -265,16 +258,18 @@ def _address_end(
             sentence_end = i
         if char == "<" and _HTML_TAG_RE.match(text, i):
             return separator or sentence_end or i, True, depth
+        if markdown and char == "\\" and i >= continued_until:
+            # An escaped parenthesis belongs to the path or credential.
+            continued_until = i + 2
         if char == closer and not depth and i >= continued_until:
             continued_until = _continued_until(text, start, i)
             if continued_until == i:
                 return separator or sentence_end or i, True, depth
         if closer in (")", "]") and i >= continued_until:
             depth += (char == opener) - (char == closer and depth > 0)
-    else:
-        i = len(text)
     boundary = separator or sentence_end
-    return (boundary, True, depth) if boundary is not None else (i, False, depth)
+    title = markdown and not depth and _MARKDOWN_TITLE_RE.match(text, end)
+    return boundary or end, bool(boundary or title), depth
 
 
 def _is_plain(word: str) -> bool:

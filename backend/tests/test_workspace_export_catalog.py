@@ -918,6 +918,9 @@ def test_export_checks_the_html_attribute_as_the_reader_sees_it(query, quote):
     [
         ("See [Roads](", ")\n[Contact](mailto:team@example.org)"),
         ("See [Map](\n", "\n)"),
+        ("路线已更新([地图](", ")仅供参考)。"),
+        ("The map (**[Roads](", ")**) shows these data."),
+        ("See ([Roads](", ")) for details."),
         ("Overview.\n\n[Map](", ' "Map title") for more.'),
         ("See [Roads](\n  ", ' "View roads") and more.'),
         ("[Roads](<", "> 'View roads')"),
@@ -962,6 +965,10 @@ def test_export_checks_markdown_destinations_without_changing_the_link(
         (
             "See [Map]( https://maps.example/a?sig=SECOND ) for details.",
             "See [Map]( https://maps.example/a ) for details.",
+        ),
+        (
+            r"See ([Roads](https://maps.example/a?id=1&amp;sig=FIRST\)SECOND)) for details.",
+            "See ([Roads](https://maps.example/a)) for details.",
         ),
         (
             "[Roads](https://maps.example/a&#40;b?id=1&amp;sig=SECOND)",
