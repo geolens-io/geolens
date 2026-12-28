@@ -31,6 +31,9 @@ and releases use semantic versioning.
 ### Fixed
 
 - Importing or migrating an ArcGIS web map now keeps the opacity set on each layer. It used to be multiplied by the service's transparency, so some layers came out too faint.
+- **Shapefile downloads warn about shortened text.** The dataset download menu
+  and the Access tab explain that Shapefile can shorten field names and text
+  values, and suggest GeoPackage to keep them intact.
 - A quality score query that times out no longer counts as 100. Its component is
   stored as null and the other components share its weight, as for table
   datasets. Refresh the score to compute it again under the longer limit.

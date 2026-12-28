@@ -131,6 +131,12 @@ function buttonNames(
   );
 }
 
+function shapefileNoticeId(distribution: DistributionResponse) {
+  return distribution.auto_generated && distribution.distribution_type === 'download' && distribution.format === 'shp'
+    ? `shp-limits-${distribution.id}`
+    : undefined;
+}
+
 function CopyableUrl({
   name,
   distribution,
@@ -223,6 +229,7 @@ function CopyableUrl({
             onClick={handleAuthenticatedDownload}
             disabled={downloading}
             aria-label={downloadLabel}
+            aria-describedby={shapefileNoticeId(distribution)}
             title={downloadLabel}
           >
             {downloading ? (
@@ -238,6 +245,7 @@ function CopyableUrl({
               target="_blank"
               rel="noopener noreferrer"
               aria-label={downloadLabel}
+              aria-describedby={shapefileNoticeId(distribution)}
               title={downloadLabel}
             >
               <Download className="h-3.5 w-3.5" />
@@ -417,6 +425,11 @@ export function DistributionsList({ recordId, canEdit = false, visibility = 'pub
                     className="min-w-56 flex-1 basis-56"
                   />
                 </div>
+                {shapefileNoticeId(dist) && (
+                  <p id={shapefileNoticeId(dist)} className="mt-1 text-xs text-muted-foreground">
+                    {t('export.shpLimits')}
+                  </p>
+                )}
                 {dist.description && (
                   <p className="mt-1 text-xs text-muted-foreground">{dist.description}</p>
                 )}

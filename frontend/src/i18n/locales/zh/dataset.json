@@ -227,6 +227,7 @@
     "gpkg": "GeoPackage",
     "geojson": "GeoJSON",
     "shp": "Shapefile",
+    "shpLimits": "字段名和文本可能会被截短。使用 GeoPackage 可保留完整内容。",
     "csv": "CSV",
     "parquet": "GeoParquet",
     "fgb": "FlatGeobuf",

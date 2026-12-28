@@ -313,7 +313,10 @@ describe('DistributionsList', () => {
       } as unknown as ReturnType<typeof useDistributions>);
       render(<DistributionsList recordId="record-1" datasetTitle="Manhattan Building Heights" />);
 
-      await user.click(screen.getByRole('button', { name: /^Download\b/ }));
+      const download = screen.getByRole('button', { name: 'Download Shapefile' });
+      expect(download).toHaveAccessibleDescription(/field names and text/i);
+      expect(screen.getByText(/field names and text/i)).toBeVisible();
+      await user.click(download);
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(
         '/api/datasets/1/export?format=shp',
@@ -340,6 +343,7 @@ describe('DistributionsList', () => {
       } as unknown as ReturnType<typeof useDistributions>);
       render(<DistributionsList recordId="record-1" datasetTitle="Manhattan Building Heights" />);
 
+      expect(screen.queryByText(/field names and text/i)).not.toBeInTheDocument();
       await user.click(screen.getByRole('button', { name: /^Download\b/ }));
 
       expect(mockAuthenticatedDownload).toHaveBeenCalledWith(expect.any(String), 'Raw roads.shp');

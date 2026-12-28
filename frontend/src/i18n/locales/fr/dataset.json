@@ -227,6 +227,7 @@
     "gpkg": "GeoPackage",
     "geojson": "GeoJSON",
     "shp": "Shapefile",
+    "shpLimits": "Les noms de champs et le texte peuvent être tronqués. Utilisez GeoPackage pour les conserver en entier.",
     "csv": "CSV",
     "parquet": "GeoParquet",
     "fgb": "FlatGeobuf",

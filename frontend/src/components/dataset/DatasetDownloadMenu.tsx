@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -8,6 +8,7 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 import { downloadExport } from '@/api/datasets';
@@ -23,6 +24,7 @@ interface DatasetDownloadMenuProps {
 export function DatasetDownloadMenu({ datasetId, datasetName, geometryType }: DatasetDownloadMenuProps) {
   const { t } = useTranslation('dataset');
 
+  const shpLimitsId = useId();
   const active = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const restoreFocus = useRef(false);
@@ -71,12 +73,19 @@ export function DatasetDownloadMenu({ datasetId, datasetName, geometryType }: Da
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           {exportFormatsFor(geometryType).map((f) => (
-            <DropdownMenuItem
-              key={f.value}
-              onSelect={() => void handleSelect(f.value)}
-            >
-              {t(f.labelKey)}
-            </DropdownMenuItem>
+            <Fragment key={f.value}>
+              <DropdownMenuItem
+                aria-describedby={f.value === 'shp' ? shpLimitsId : undefined}
+                onSelect={() => void handleSelect(f.value)}
+              >
+                {t(f.labelKey)}
+              </DropdownMenuItem>
+              {f.value === 'shp' && (
+                <DropdownMenuLabel id={shpLimitsId} className="max-w-60 pt-0.5 text-xs font-normal text-muted-foreground">
+                  {t('export.shpLimits')}
+                </DropdownMenuLabel>
+              )}
+            </Fragment>
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
