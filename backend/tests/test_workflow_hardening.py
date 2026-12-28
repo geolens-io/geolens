@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -215,6 +216,29 @@ def _require_jq():
         if os.environ.get("CI"):
             raise RuntimeError("jq missing on a CI runner")
         pytest.skip("jq is not installed")
+
+
+@pytest.mark.parametrize(
+    ("hook_id", "detector"),
+    [
+        ("no-unscoped-finding-markers", "finding_markers.py"),
+        ("test-wait-reasons", "wait_reasons.py"),
+    ],
+)
+def test_source_scan_hooks_select_the_backend_python(hook_id, detector):
+    config = _load(REPO_ROOT / ".pre-commit-config.yaml")
+    hook = next(
+        hook
+        for repo in config["repos"]
+        if repo["repo"] == "local"
+        for hook in repo["hooks"]
+        if hook["id"] == hook_id
+    )
+    argv = shlex.split(hook["entry"])
+    assert argv[:2] == ["uv", "run"]
+    assert argv[argv.index("--project") + 1] == "backend"
+    assert "--no-sync" in argv
+    assert argv[-2:] == ["python", f"backend/tests/{detector}"]
 
 
 def test_nightly_hardening_specs_run_only_in_the_dedicated_projects(tmp_path):
