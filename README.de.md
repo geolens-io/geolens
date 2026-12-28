@@ -48,9 +48,9 @@
 GeoLens ist für Teams gedacht, deren Geodaten über Dateifreigaben, Datenbanken, Webdienste und
 STAC-Kataloge verstreut sind. Es führt diese Daten in einem durchsuchbaren Katalog zusammen und
 hält fest, woher jeder Datensatz stammt. Teams erstellen Karten, Storys und Dashboards im Browser
-und teilen sie mit Gruppen oder der Öffentlichkeit, und QGIS, Skripte und KI-Agenten lesen
-dieselben Daten über OGC API und STAC. GeoLens läuft mit Docker Compose auf Ihren eigenen Servern,
-sendet keine Telemetrie und steht unter der Apache-2.0-Lizenz.
+und teilen sie mit Gruppen oder der Öffentlichkeit. QGIS, Skripte und KI-Agenten können
+Vektordaten über OGC API Features abrufen. GeoLens läuft mit Docker Compose auf Ihren eigenen
+Servern und steht unter der Apache-2.0-Lizenz.
 
 Die [Demo](https://demo.getgeolens.com) braucht weder Installation noch Konto; für den Karteneditor
 melden Sie sich mit Google, GitHub oder Microsoft an. Demodaten können jederzeit gelöscht werden.
@@ -64,10 +64,11 @@ Für die Installation braucht Docker 8 GB Arbeitsspeicher. Prüfen Sie vor dem P
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
 cd geolens
-grep '^GEOLENS_ADMIN_PASSWORD=' .env                  # the generated admin password
+grep -E '^GEOLENS_ADMIN_(USERNAME|PASSWORD)=' .env    # first sign-in only
 ```
 
-Öffnen Sie http://localhost:8080 und melden Sie sich mit diesem Passwort als `admin` an.
+Öffnen Sie http://localhost:8080 und melden Sie sich mit Ihrem gewählten Benutzernamen an
+(Standard: `admin`). Ändern Sie das generierte Passwort, wenn Sie dazu aufgefordert werden.
 [Installation](#installation) erklärt, wie Sie das Skript prüfen, aus dem Quellcode bauen und in
 der Produktion betreiben.
 
@@ -195,9 +196,9 @@ Quellseite, bevor sie Ihre Karten erreichen. Verschwindet ein Dienst, funktionie
 
 ## Daten von überall nutzen
 
-Vektordatensätze sind OGC-API-Features-Collections, der Katalog ist OGC API Records und STAC, und
-jede Ebene hat eine Kachel-URL. Sie können das ohne Konto gegen die Demo ausprobieren (der zweite
-Befehl braucht `jq`):
+Durchsuchen Sie den Katalog über OGC API Records und fragen Sie Vektordaten über OGC API
+Features ab. STAC listet veröffentlichte Raster und Mosaike auf. Die folgenden Befehle können
+Sie ohne Konto an der Demo ausprobieren. Der zweite benötigt `jq`.
 
 ```sh
 # Search the catalog (OGC API Records)
@@ -239,8 +240,8 @@ aus demselben Projekt. Die URL des Datensatzes bleibt gleich.
 | OGC API Records | `/api/collections/datasets/items` | Katalogsuche aus anderen Portalen und Werkzeugen |
 | STAC API 1.0 | `/api/stac/` | STAC-Clients wie pystac-client und STAC Browser |
 | DCAT 3, DCAT-US 3.0 und GeoDCAT-AP als JSON-LD | `/api/datasets/dcat/`, `/api/datasets/dcat-us/3.0/`, `/api/datasets/geodcat-ap/` | Harvesting in nationale und EU-Open-Data-Portale |
-| Vektorkacheln und COG-Rasterkacheln | eine Kachel-URL an jeder Ebene | MapLibre, OpenLayers, Leaflet |
-| 3D Tiles und COPC | die Seite jedes 3D-Datensatzes | CesiumJS, QGIS, Potree |
+| Vektorkacheln und COG-Rasterkacheln | `rel="tiles"` · `/api/collections/{id}` | MapLibre, OpenLayers, Leaflet |
+| [3D Tiles und COPC](https://docs.getgeolens.com/guides/user/3d-datasets/) | die Seite jedes 3D-Datensatzes | CesiumJS, QGIS, Potree |
 
 Daten lassen sich als GeoJSON, Shapefile, GeoPackage, CSV, FlatGeobuf, GeoParquet, PMTiles oder
 Cloud-Optimized GeoTIFF exportieren.
@@ -311,21 +312,22 @@ geolens publish examples/manifests/first-catalog/city-parks.geojson --name "City
 beschreiben Sie die Quellen in einem Manifest `geolens.yaml` und führen `geolens apply` aus;
 [`examples/manifests/`](examples/manifests/) enthält Vorlagen.
 
-Um die Karten und Datensätze der Demo zu laden, exportieren Sie `GEOLENS_ADMIN_PASSWORD` aus `.env`
-und führen Sie `python scripts/seed-showcase.py --username admin` aus. Das Skript braucht
-Python 3.10+ und `httpx` und lädt öffentliche Daten aus etwa einem Dutzend Quellen herunter;
-[scripts/README.md](scripts/README.md) nennt Größen und Optionen.
+Um die Karten und Datensätze der Demo zu laden, [führen Sie das Skript für die Demodaten
+aus](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder). Verwenden Sie den
+aktuellen Benutzernamen und das aktuelle Passwort Ihres Administratorkontos. Das Passwort in
+`.env` dient der Ersteinrichtung. Das Skript lädt öffentliche Daten von mehreren Websites
+herunter. Siehe [Downloadgrößen und Optionen](scripts/README.md).
 
 ## Datenschutz und Zugriff
 
-- GeoLens sendet keine Telemetrie. Abgesehen von den Standard-Basiskartenkacheln und den entfernten
-  Diensten oder STAC-Quellen, die Ihre Nutzer registrieren, stellt es nur für Funktionen
-  ausgehende Verbindungen her, die ein Administrator aktiviert. [EGRESS.md](EGRESS.md) listet sie
-  auf und erklärt den Betrieb ohne Internetzugang.
-- Ihre Daten bleiben auch ohne GeoLens lesbar. Vektordatensätze sind gewöhnliche PostGIS-Tabellen
-  in einem Schema `data`, Raster sind Cloud-Optimized GeoTIFFs in Ihrem eigenen Speicher (lokaler
-  Datenträger, S3/MinIO oder Azure Blob), und der Katalog lässt sich über OGC API, STAC und DCAT
-  exportieren.
+- GeoLens sendet keine Nutzungsdaten zur Telemetrie. Der Browser kann die Standardbasiskarte von
+  OpenFreeMap, externe Bilder in Popups und Inhalte für die interaktive API-Dokumentation
+  abrufen. Prüfen Sie für isolierte Netze die [Browseranfragen, externen Datenquellen und
+  Integrationen](EGRESS.md).
+- Sie können Vektortabellen direkt in PostGIS lesen und gespeicherte Cloud Optimized GeoTIFFs in
+  anderen GIS-Programmen öffnen. Bei einem Systemwechsel müssen Sie die URLs in den Clients
+  anpassen und die Zugriffsregeln neu einrichten. Siehe
+  [Exportmöglichkeiten](https://docs.getgeolens.com/guides/user/portability/).
 - Die Anmeldung erfolgt über lokale Konten oder OAuth 2.0/OIDC (Google, Microsoft, GitHub oder ein
   generischer Anbieter), mit Rollen, Gruppen, Berechtigungen je Datensatz, API-Schlüsseln je Benutzer und
   einem Audit-Log. Die Selbstregistrierung ist standardmäßig deaktiviert.

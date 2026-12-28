@@ -45,7 +45,7 @@
   <sub>曼哈顿的建筑按实测屋顶高度挤出，按建造年代着色，并叠加地铁网络。<a href="https://demo.getgeolens.com/maps">浏览演示中的地图</a>。</sub>
 </p>
 
-GeoLens 面向空间数据分散在文件共享、数据库、网络服务和 STAC 目录中的团队。它把这些数据放进一个可搜索的目录，并记录每个数据集的来源。团队在浏览器中构建地图、故事和仪表板，并与用户组或公众共享，QGIS、脚本和 AI 代理则通过 OGC API 和 STAC 读取同样的数据。它用 Docker Compose 运行在您自己的服务器上，不发送遥测数据，采用 Apache 2.0 许可。
+GeoLens 面向空间数据分散在文件共享、数据库、网络服务和 STAC 目录中的团队。它把这些数据放进一个可搜索的目录，并记录每个数据集的来源。团队在浏览器中构建地图、故事和仪表板，并与用户组或公众共享。QGIS、脚本和 AI 代理可通过 OGC API Features 查询矢量数据。GeoLens 通过 Docker Compose 在您自己的服务器上运行，采用 Apache 2.0 许可。
 
 [演示](https://demo.getgeolens.com)无需安装或账号；使用 Google、GitHub 或 Microsoft 登录即可体验地图构建器。演示数据可能随时被清除。
 
@@ -57,10 +57,10 @@ GeoLens 面向空间数据分散在文件共享、数据库、网络服务和 ST
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
 cd geolens
-grep '^GEOLENS_ADMIN_PASSWORD=' .env                  # the generated admin password
+grep -E '^GEOLENS_ADMIN_(USERNAME|PASSWORD)=' .env    # first sign-in only
 ```
 
-打开 http://localhost:8080，以 `admin` 和该密码登录。[安装](#安装)介绍如何校验脚本、从源码构建和在生产环境中运行。
+打开 http://localhost:8080，使用您设置的用户名（默认为 `admin`）登录，按提示更改自动生成的密码。[安装](#安装)介绍如何校验脚本、从源码构建和在生产环境中运行。
 
 ## 界面一览
 
@@ -159,7 +159,7 @@ flowchart LR
 
 ## 在任何地方使用数据
 
-矢量数据集是 OGC API Features 集合，目录提供 OGC API Records 和 STAC，每个图层都有瓦片 URL。可以直接对演示试用，无需账号（第二条命令需要 `jq`）：
+通过 OGC API Records 搜索目录，通过 OGC API Features 查询矢量数据。STAC 列出已发布的栅格和镶嵌数据集。您可以在演示站点上试用以下命令，无需账号。第二条命令需要 `jq`。
 
 ```sh
 # Search the catalog (OGC API Records)
@@ -189,8 +189,8 @@ QGIS 可以把同一个 API 添加为 OGC API Features 连接，做法见 [QGIS 
 | OGC API Records | `/api/collections/datasets/items` | 从其他门户和工具搜索目录 |
 | STAC API 1.0 | `/api/stac/` | pystac-client 和 STAC Browser 等 STAC 客户端 |
 | JSON-LD 格式的 DCAT 3、DCAT-US 3.0 和 GeoDCAT-AP | `/api/datasets/dcat/`, `/api/datasets/dcat-us/3.0/`, `/api/datasets/geodcat-ap/` | 汇入国家和欧盟开放数据门户 |
-| 矢量瓦片和 COG 栅格瓦片 | 每个图层上的瓦片 URL | MapLibre、OpenLayers、Leaflet |
-| 3D Tiles 和 COPC | 每个 3D 数据集的页面 | CesiumJS、QGIS、Potree |
+| 矢量瓦片和 COG 栅格瓦片 | `rel="tiles"` · `/api/collections/{id}` | MapLibre、OpenLayers、Leaflet |
+| [3D Tiles 和 COPC](https://docs.getgeolens.com/guides/user/3d-datasets/) | 每个 3D 数据集的页面 | CesiumJS、QGIS、Potree |
 
 数据可导出为 GeoJSON、Shapefile、GeoPackage、CSV、FlatGeobuf、GeoParquet、PMTiles 或云优化 GeoTIFF。
 
@@ -227,12 +227,12 @@ geolens publish examples/manifests/first-catalog/city-parks.geojson --name "City
 
 `geolens publish` 会打印新数据集的 URL。要管理整个目录，可以在 `geolens.yaml` 清单中描述各个数据源，然后运行 `geolens apply`；[`examples/manifests/`](examples/manifests/) 提供了模板。
 
-要加载演示中的地图和数据集，请从 `.env` 导出 `GEOLENS_ADMIN_PASSWORD`，然后运行 `python scripts/seed-showcase.py --username admin`。该脚本需要 Python 3.10+ 和 `httpx`，会从大约十几个来源下载公开数据；大小和选项见 [scripts/README.md](scripts/README.md)。
+如需加载演示地图和数据集，请使用管理员账号当前的用户名和密码[运行演示数据加载脚本](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder)。`.env` 中的密码用于初始设置。脚本会从多个站点下载公开数据，详见[下载大小和选项](scripts/README.md)。
 
 ## 隐私与访问
 
-- GeoLens 不发送遥测数据。除默认底图瓦片以及您的用户注册的远程服务或 STAC 数据源外，它只会为管理员开启的功能发起出站连接。[EGRESS.md](EGRESS.md) 列出了这些连接，并说明如何在隔离网络中运行。
-- 没有 GeoLens 也能读取您的数据。矢量数据集是 `data` 模式中的普通 PostGIS 表，栅格是您自己存储（本地磁盘、S3/MinIO 或 Azure Blob）中的云优化 GeoTIFF，目录可通过 OGC API、STAC 和 DCAT 导出。
+- GeoLens 不发送产品使用情况遥测数据。浏览器可能从 OpenFreeMap 下载默认底图，也可能加载弹窗中的外部图片和交互式 API 文档所需的外部资源。在隔离网络中部署时，请[检查浏览器请求、远程数据源和集成服务](EGRESS.md)。
+- 您可以直接在 PostGIS 中读取矢量表，也可以用其他 GIS 工具打开已存储的云优化 GeoTIFF 文件。迁移到其他系统时，需更新客户端中的 URL 并重新配置访问规则。详见[可导出的内容](https://docs.getgeolens.com/guides/user/portability/)。
 - 登录使用本地账号或 OAuth 2.0/OIDC（Google、Microsoft、GitHub 或通用提供方），并提供角色、用户组、逐数据集权限、按用户的 API 密钥和审计日志。自助注册默认关闭。
 - 在此仓库中发布的功能会一直免费。[EDITIONS.md](EDITIONS.md) 介绍了可选的付费支持和附加组件。
 
