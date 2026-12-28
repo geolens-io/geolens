@@ -301,7 +301,22 @@ direct imports of split internals from outside the domain.
 
 ## First Contribution
 
-New to the project? Look for issues labeled [**good first issue**](https://github.com/geolens-io/geolens/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) in the issue tracker. These are scoped, well-described tasks suitable for getting familiar with the codebase.
+Look for an issue labeled [**good first issue**](https://github.com/geolens-io/geolens/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22).
+If the list is empty, you can add a component test without running Docker.
+For example, check that removing a [saved search](../frontend/src/components/search/SavedSearches.tsx)
+leaves the current filters alone, or that pressing Enter on a [report entry with details](../frontend/src/components/report/ReportEntryList.tsx)
+reveals them. Check for existing tests before picking a case.
+
+Run these related tests from the repository root.
+
+```sh
+cd frontend
+npm ci
+npx vitest run src/components/search/hooks/__tests__/use-saved-searches.test.ts src/components/report/__tests__/ReportProblemWizard.test.tsx
+```
+
+Add a test beside the component. From `frontend/`, run `npx vitest run <path-to-your-test>`.
+Check that the test fails if you break the behavior.
 
 If you're unsure where to start, open an issue describing what you'd like to work on and we'll point you in the right direction.
 
