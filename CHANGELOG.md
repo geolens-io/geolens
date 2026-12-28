@@ -11,6 +11,10 @@ and releases use semantic versioning.
 
 - Importing or migrating an ArcGIS web map now keeps the opacity set on each layer. It used to be multiplied by the service's transparency, so some layers came out too faint.
 
+- **The publishing reference now covers RustGIS.** In `publish_loss_kinds.json` and the CLI
+  copy, `used_by` now names RustGIS for all 12 types of loss it can report, including a
+  change of basemap.
+
 ## [1.38.0] - 2027-01-01
 
 The catalog's **Needs attention** filter shows missing sources and failed

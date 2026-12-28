@@ -34,7 +34,6 @@ CASES = STYLES["cases"]
 SCHEMA = json.loads((FIXTURES / "publish_manifest_v2.schema.json").read_text())
 EXAMPLES = json.loads((FIXTURES / "publish_contract_v2.json").read_text())["valid"]
 
-# Shipped in GeoLibre's GeoLensLossKind (opengeos/GeoLibre#3733).
 GEOLIBRE_RELEASED = {
     "unsupported_layer",
     "external_layer",
@@ -53,7 +52,21 @@ GEOLIBRE_RELEASED = {
     "upload_failed",
     "publish_failed",
 }
-CLIENTS = {"geolibre", "qgis-geolens-plugin", "geolens-arcgis-import"}
+RUSTGIS_RELEASED = {
+    "unsupported_layer",
+    "external_layer",
+    "local_raster",
+    "no_features",
+    "symbol_style",
+    "label_style",
+    "rule_style",
+    "nested_group",
+    "raster_style",
+    "basemap",
+    "server_dataset",
+    "scale_range_clamped",
+}
+CLIENTS = {"geolibre", "rustgis", "qgis-geolens-plugin", "geolens-arcgis-import"}
 SNAKE_CASE = re.compile(r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$")
 PAINT_PREFIX = {"point": "circle-", "line": "line-", "polygon": "fill-"}
 
@@ -86,10 +99,14 @@ def test_loss_kinds_are_well_formed():
         assert kind["used_by"] and set(kind["used_by"]) <= CLIENTS
 
 
-def test_loss_kinds_keep_every_name_geolibre_released():
+@pytest.mark.parametrize(
+    ("client_id", "released"),
+    [("geolibre", GEOLIBRE_RELEASED), ("rustgis", RUSTGIS_RELEASED)],
+)
+def test_loss_kinds_keep_every_name_the_client_released(client_id, released):
     used = {kind["name"]: kind["used_by"] for kind in LOSS_KINDS["kinds"]}
-    assert GEOLIBRE_RELEASED <= set(used)
-    assert all("geolibre" in used[name] for name in GEOLIBRE_RELEASED)
+    assert released <= set(used)
+    assert all(client_id in used[name] for name in released)
 
 
 def test_a_related_code_is_one_the_server_answers_with():
