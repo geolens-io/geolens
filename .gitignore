@@ -74,6 +74,7 @@ audit-archives/
 playwright/.auth/
 playwright-report/
 playwright-summary.json
+playwright-hardening-summary.json
 test-results/
 blob-report/
 .playwright-mcp/

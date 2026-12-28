@@ -2,7 +2,7 @@
 # Pins audit-derived patterns so security regressions trip CI.
 # See AGENTS.md > Security for the rules these hooks enforce.
 #
-# Run locally:
+# Local hooks use uv to parse backend code with the project Python.
 #   pip install pre-commit && pre-commit install
 #   pre-commit run --all-files
 
@@ -125,7 +125,7 @@ repos:
           references remain accepted for exceptional cases; they are not the
           default comment format.
         language: system
-        entry: python3 backend/tests/finding_markers.py
+        entry: uv run --project backend --no-sync python backend/tests/finding_markers.py
         pass_filenames: false
 
       - id: test-wait-reasons
@@ -137,7 +137,7 @@ repos:
           on its line or the line above. backend/tests/test_wait_reasons.py
           runs the same check and pins the detector.
         language: system
-        entry: python3 backend/tests/wait_reasons.py
+        entry: uv run --project backend --no-sync python backend/tests/wait_reasons.py
         pass_filenames: false
 
       - id: no-agent-tag-markers

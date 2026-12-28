@@ -17,13 +17,15 @@ export default defineConfig({
   use: {
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:8080',
     locale: 'en-US',
-    trace: 'on-first-retry',
+    trace: process.env.CI ? 'retain-on-failure' : 'on-first-retry',
     screenshot: 'only-on-failure',
     video: 'off',
   },
   projects: [
     {
       name: 'setup',
+      // The login form submits the generated admin password.
+      use: { trace: 'off' },
       testMatch: /.*\.setup\.ts/,
       teardown: 'cleanup',
     },
@@ -33,6 +35,8 @@ export default defineConfig({
     },
     {
       name: 'chromium-hardening',
+      // In CI this project also carries the default suite's light-mode time limit.
+      ...(process.env.CI ? { timeout: 60_000 } : {}),
       use: {
         ...devices['Desktop Chrome'],
         launchOptions: {

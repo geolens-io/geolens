@@ -217,6 +217,77 @@ def _require_jq():
         pytest.skip("jq is not installed")
 
 
+def test_nightly_hardening_specs_run_only_in_the_dedicated_projects(tmp_path):
+    default = _named_step("ci.yml", "e2e-test", "Run E2E tests")
+    dedicated = _named_step(
+        "ci.yml", "e2e-test", "Run builder-hardening E2E suite (chromium, light + dark)"
+    )
+    stub = {"npx": 'printf "%s\\n" "$@"'}
+    main = _run_step(default, tmp_path, stub)
+    assert main.returncode == 0, main.stderr
+    pattern = re.compile(main.stdout.splitlines()[2])
+    assert pattern.search("/e2e/builder-unified-stack.spec.ts")
+    assert not pattern.search("/e2e/accessibility.spec.ts")
+    assert not pattern.search("/e2e/keyboard-nav.spec.ts")
+    assert not pattern.search("/e2e/builder-hardening.spec.ts")
+
+    hardening = _run_step(dedicated, tmp_path, stub)
+    assert hardening.returncode == 0, hardening.stderr
+    assert re.search(r"^--output=test-results/.+", hardening.stdout, re.MULTILINE)
+    assert "--reporter=line,json" in hardening.stdout.splitlines()
+    assert set(re.findall(r"--project=(.*)", hardening.stdout)) == {
+        "chromium-hardening",
+        "chromium-hardening-dark",
+    }
+
+
+def test_nightly_failure_report_names_the_failed_browser_project(tmp_path):
+    _require_jq()
+
+    def report(file, tests):
+        spec = {
+            "file": file,
+            "line": 17,
+            "title": "reload",
+            "ok": False,
+            "tests": [
+                {"projectName": project, "status": status, "results": [{}] * attempts}
+                for project, status, attempts in tests
+            ],
+        }
+        return json.dumps({"suites": [{"suites": [{"specs": [spec]}]}]})
+
+    (tmp_path / "playwright-summary.json").write_text(
+        report("builder.spec.ts", [("chromium", "unexpected", 3)])
+    )
+    dedicated = _named_step(
+        "ci.yml", "e2e-test", "Run builder-hardening E2E suite (chromium, light + dark)"
+    )
+    (tmp_path / dedicated["env"]["PLAYWRIGHT_JSON_OUTPUT_FILE"]).write_text(
+        report(
+            "builder-hardening.spec.ts",
+            [
+                ("chromium-hardening", "expected", 1),
+                ("chromium-hardening-dark", "unexpected", 1),
+            ],
+        )
+    )
+    step = _named_step("ci.yml", "e2e-test", "Summarize failing specs")
+    output = tmp_path / "output"
+    result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
+    assert result.returncode == 0, result.stderr
+    text = output.read_text()
+    assert "builder.spec.ts:17" in text and "attempts: 3" in text
+    assert "builder-hardening.spec.ts:17" in text and "attempts: 1" in text
+    assert "chromium-hardening-dark" in text and text.count("reload") == 2
+
+    (tmp_path / "playwright-summary.json").unlink()
+    output.unlink()
+    result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
+    assert result.returncode == 0, result.stderr
+    assert "chromium-hardening-dark" in output.read_text()
+
+
 def _attach(tmp_path: Path, verify_body: str, **env: str):
     _require_jq()
     step = _named_step(

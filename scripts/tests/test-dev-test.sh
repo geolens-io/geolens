@@ -108,8 +108,15 @@ cat > "$tmp/bin/uv" <<'UV'
 #!/bin/sh
 set -eu
 case "$PWD" in
+  */site)
+    [ "$1 $2 $3" = "run --project backend" ]
+    shift 3
+    if [ "$1" = --no-sync ]; then shift; fi
+    [ "$1" = python ]
+    touch "$FIXTURE/${2##*/}" ;;
   */cli) touch "$FIXTURE/launched" ;;
   */backend)
+    if [ "$1 $2" = "run pytest" ]; then exit 0; fi
     [ "${GEOLENS_REQUIRE_TEST_DB:-}" = 1 ]
     [ "$POSTGRES_HOST" = localhost ]
     [ "$POSTGRES_USER" = shared_role ]
@@ -154,6 +161,14 @@ for target in test test-sequential test-cov; do
 done
 run TEST_TARGET=test EXIT_CODE=1 make test
 [ "$rc" != 0 ] && [ -f "$tmp/launched" ] || { echo "make test lost pytest failure"; exit 1; }
+# Both scans parse backend syntax that the host Python may not support.
+mkdir -p backend/tests
+touch backend/tests/test_example_structural.py
+run make backend-gates
+[ "$rc" = 0 ] && [ -f "$tmp/finding_markers.py" ] && [ -f "$tmp/wait_reasons.py" ] || {
+  echo "backend-gates must use the backend Python for both scans"
+  exit 1
+}
 run make env-test
 grep -qx 'POSTGRES_PORT=15433' .env.test || { echo "wrong host DB port"; exit 1; }
 # shellcheck disable=SC1091 # The generated shell file lives in this fixture.
