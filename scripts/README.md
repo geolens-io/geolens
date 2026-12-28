@@ -30,10 +30,10 @@ to the guide’s final Python command.
 | `--story-and-dashboard` | Create or update the earthquake and skyline dashboards and publish the hurricane and skyline stories. The seeder also publishes *New York, From Orbit to the Street Tree* if all its inputs are available, then exits. |
 
 For `--story-and-dashboard`, seed the source maps and datasets first. The
-script can rename older showcase maps and overwrite attribute titles and
-value labels on the earthquake and building datasets. It replaces matching
-story drafts by title and dashboard configurations by map name, even if you
-edited them. It can make private stories and maps public.
+script can rename older showcase maps and overwrite attribute titles on the
+earthquake and building datasets. It can also replace value labels on the
+earthquake dataset. It replaces story drafts by title and dashboard
+configurations by map name, even if you edited them. It can make private stories and maps public.
 
 The New York story needs the orbit, Manhattan, City in Shade and earthquake
 dashboard maps, the building, subway station and canopy change datasets, and

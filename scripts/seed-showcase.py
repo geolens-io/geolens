@@ -13,7 +13,8 @@ dashboards, and publishes the hurricane and skyline stories. It also publishes
 New York, From Orbit to the Street Tree if all its inputs are available.
 The seeder can overwrite story drafts and dashboard settings and make private
 stories and dashboard maps public. A full seed with ``--expected-state``
-skips the story and dashboard updates.
+skips the story and dashboard builders. Its styling pass can still change
+the camera or layer style on the earthquake dashboard.
 
 Existing showcase maps are updated in place through the metadata and styling
 passes. Pinned maps, dataset titles, and share links must survive updates.
