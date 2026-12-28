@@ -7,11 +7,13 @@ Shade, a real COPC sample, and a real 3D Tiles sample. GeoLens serves the 3D
 assets to external clients. Their dataset pages draw them; the map builder
 does not layer them.
 
-A published story over the two hurricane maps, a dashboard map over the USGS
-earthquake layer, and a skyline story and dashboard map over the Manhattan
-buildings are seeded too, found by title and updated in place on a rerun.
-``--story-and-dashboard`` runs just those four on an instance that already has
-the maps and datasets.
+On an instance with the source maps and datasets, ``--story-and-dashboard``
+sets attribute titles and value labels, updates the earthquake and skyline
+dashboards, and publishes the hurricane and skyline stories. It also publishes
+New York, From Orbit to the Street Tree if all its inputs are available.
+The seeder can overwrite story drafts and dashboard settings and make private
+stories and dashboard maps public. A full seed with ``--expected-state``
+skips the story and dashboard updates.
 
 Existing showcase maps are updated in place through the metadata and styling
 passes. Pinned maps, dataset titles, and share links must survive updates.
@@ -6771,10 +6773,11 @@ def set_attribute_titles(api: Api) -> None:
 
 
 def run_story_and_dashboard(api: Api) -> int:
-    """Seed only the story and the dashboard map, then exit.
+    """Set attribute titles and value labels, then update dashboards and stories.
 
-    For an instance that already has the showcase maps and datasets; unlike a
-    full seed it runs none of the metadata, styling or thumbnail passes.
+    Replace matching drafts and dashboard settings. Make both dashboard maps
+    public and publish the stories. Skip the New York story if it lacks a
+    required map, dataset or the hurricane story.
     """
     failed = False
     try:
@@ -9858,9 +9861,12 @@ def main() -> int:
     ap.add_argument(
         "--story-and-dashboard",
         action="store_true",
-        help="seed (or update in place) the hurricane and skyline stories and "
-        "the earthquake and skyline dashboard maps on an instance that already has the showcase maps, then "
-        "exit. A full seed does this too",
+        help="use existing source maps and datasets to set attribute titles and "
+        "value labels, update the earthquake and skyline dashboards, and publish "
+        "the hurricane and skyline stories. Also publish New York, From Orbit to "
+        "the Street Tree if all its inputs are available, then exit. This can "
+        "overwrite drafts and dashboard settings and make stories and dashboard "
+        "maps public",
     )
     ap.add_argument(
         "--execute",

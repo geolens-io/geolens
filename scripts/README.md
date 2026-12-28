@@ -27,15 +27,26 @@ to the guide’s final Python command.
 | `--no-oceans` | Skip the roughly 466 MB ETOPO relief download. |
 | `--no-sentinel2` | Skip New York From Orbit. Viewing its satellite imagery requires access to S3. |
 | `--refresh-quakes` | Refresh the earthquake dataset from the USGS 30-day feed and exit. The data is a snapshot. |
-| `--story-and-dashboard` | Create or update the hurricane and skyline stories and the earthquake and skyline dashboards, then exit. Their maps and datasets must already exist. |
+| `--story-and-dashboard` | Create or update the earthquake and skyline dashboards and publish the hurricane and skyline stories. The seeder also publishes *New York, From Orbit to the Street Tree* if all its inputs are available, then exits. |
+
+For `--story-and-dashboard`, seed the source maps and datasets first. The
+script can rename older showcase maps and overwrite attribute titles and
+value labels on the earthquake and building datasets. It replaces matching
+story drafts by title and dashboard configurations by map name, even if you
+edited them. It can make private stories and maps public.
+
+The New York story needs the orbit, Manhattan, City in Shade and earthquake
+dashboard maps, the building, subway station and canopy change datasets, and
+the hurricane story. The seeder checks for these after updating the other
+stories and dashboards. If any are missing, it skips the New York story.
 
 For an existing showcase, save the editable state first with
 [`showcase-121-state.py`](showcase-121-state.py) using `snapshot PATH` and
 the same admin account and base URL. Add `--expected-state PATH --no-thumbnails`
 to the seeder command. The seeder checks the snapshot before updating existing
 content. The snapshot excludes thumbnails. This update mode rejects force,
-prune and refresh options. In particular, `--prune` deletes retired maps and
-datasets immediately.
+prune, refresh and `--story-and-dashboard` options. In particular, `--prune`
+deletes retired maps and datasets immediately.
 
 The seeder needs internet access to public sources such as USGS, NOAA,
 NYC Open Data and swisstopo. It retries connection errors and timeouts
