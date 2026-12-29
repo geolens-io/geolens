@@ -32,7 +32,8 @@
 - Rows: `/api/datasets/{id}/rows/?limit=` — attribute rows a page at a time, with filters and sorting.
 - Counts and statistics: `POST /api/datasets/{id}/aggregate/` — exact counts, sums, histograms and group-by, with no download.
 - Features: `/api/collections/{id}/items` — GeoJSON features (OGC API — Features).
-- Export: `/api/datasets/{id}/export?format=parquet` — GeoParquet (also gpkg, geojson, shp, csv); query the result with DuckDB.
+- For tables without geometry, export CSV with `/api/datasets/{id}/export?format=csv`.
+- For vector data with geometry, export GeoParquet with `/api/datasets/{id}/export?format=parquet` and query the result with DuckDB. You can also use `gpkg`, `geojson`, `shp` or `csv` as the format.
 
 ## Maps and stories
 
