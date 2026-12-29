@@ -250,10 +250,15 @@ def test_nightly_hardening_specs_run_only_in_the_dedicated_projects(tmp_path):
     main = _run_step(default, tmp_path, stub)
     assert main.returncode == 0, main.stderr
     pattern = re.compile(main.stdout.splitlines()[2])
-    assert pattern.search("/e2e/builder-unified-stack.spec.ts")
-    assert not pattern.search("/e2e/accessibility.spec.ts")
-    assert not pattern.search("/e2e/keyboard-nav.spec.ts")
-    assert not pattern.search("/e2e/builder-hardening.spec.ts")
+    cases = (
+        "builder-unified-stack",
+        "accessibility",
+        "accessibility-locale",
+        "keyboard-nav",
+        "builder-hardening",
+    )
+    selected = [name for name in cases if pattern.search(f"/e2e/{name}.spec.ts")]
+    assert selected == ["builder-unified-stack", "accessibility-locale"]
 
     hardening = _run_step(dedicated, tmp_path, stub)
     assert hardening.returncode == 0, hardening.stderr
