@@ -130,16 +130,31 @@ commit:
 Run `gh release view --json tagName` in the GeoLens checkout to confirm the
 latest stable release is `vX.Y.Z`. A version bump on `main` can precede publication.
 
-In `getgeolens.com`, check the `release-sync.yml` run for that tag. Review
-the sync PR if it found changes to the docs contract, OpenAPI snapshot,
-installer or CLI schemas. Once the site updates, check that
+Check the **Release dispatches** summary before looking for downstream PRs.
+If the site dispatch was skipped or failed, run
+`gh workflow run release-sync.yml -f version=vX.Y.Z` from `getgeolens.com`
+with the confirmed tag. Review the sync PR if the workflow found changes
+to the docs contract, OpenAPI snapshot, installer or CLI schemas. Once the
+site updates, check that
 `https://getgeolens.com/docs-contract.json` reports version `X.Y.Z` and that
 `https://getgeolens.com/install.sh` matches `scripts/install.sh` at `vX.Y.Z`
 byte for byte.
 
-In `geolens-examples`, find the `chore/pins-auto` PR. If the workflow opened
-an issue instead, open the PR from the linked branch before editing it.
-The examples workflow polls for up to 30 minutes for PyPI to serve `geolens`, `geolens-cli` and
+If the examples dispatch was skipped or failed, the daily pin check only
+warns about drift. To retry that dispatch alone, use an account with
+Contents write access to `geolens-io/geolens-examples`. Replace `vX.Y.Z`
+with the confirmed tag.
+
+```sh
+tag=vX.Y.Z
+gh api repos/geolens-io/geolens-examples/dispatches \
+  -f event_type=geolens-release -f "client_payload[version]=${tag:?}"
+```
+
+Check the examples dispatch run. When it bumps pins, find the
+`chore/pins-auto` PR. If the workflow opened an issue instead, open the PR
+from the linked branch before editing it. The workflow polls for up to
+30 minutes for PyPI to serve `geolens`, `geolens-cli` and
 `geolens-mcp` at `X.Y.Z`, npm to serve `@geolens/sdk` at that version and
 `https://demo.getgeolens.com/api/health` to report the same `version`.
 
