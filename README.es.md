@@ -316,6 +316,10 @@ usuario y contraseña actuales de administrador. La contraseña de `.env` sirve 
 configuración inicial. El script descarga datos públicos de varios sitios. Consulta los [tamaños
 y opciones de descarga](scripts/README.md).
 
+Introduce tus credenciales cuando te las pida el script de la guía. Si usas las opciones
+`--username/--password`, la contraseña puede quedar en el historial de comandos o aparecer
+en la lista de procesos.
+
 ## Privacidad y acceso
 
 - GeoLens no envía telemetría de uso. El navegador puede descargar el mapa base predeterminado

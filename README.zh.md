@@ -229,6 +229,8 @@ geolens publish examples/manifests/first-catalog/city-parks.geojson --name "City
 
 如需加载演示地图和数据集，请使用管理员账号当前的用户名和密码[运行演示数据加载脚本](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder)。`.env` 中的密码用于初始设置。脚本会从多个站点下载公开数据，详见[下载大小和选项](scripts/README.md)。
 
+请按指南中的提示输入登录凭据。使用 `--username/--password` 参数传递凭据时，密码可能会出现在命令历史记录或进程列表中。
+
 ## 隐私与访问
 
 - GeoLens 不发送产品使用情况遥测数据。浏览器可能从 OpenFreeMap 下载默认底图，也可能加载弹窗中的外部图片和交互式 API 文档所需的外部资源。在隔离网络中部署时，请[检查浏览器请求、远程数据源和集成服务](EGRESS.md)。

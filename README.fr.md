@@ -320,6 +320,10 @@ d’utilisateur et le mot de passe actuels de votre compte administrateur. Le mo
 `.env` sert à la configuration initiale. Le script télécharge des données publiques depuis
 plusieurs sites. Consultez les [volumes et options de téléchargement](scripts/README.md).
 
+Saisissez vos identifiants à l’invite comme indiqué dans le guide. Avec les options
+`--username/--password`, votre mot de passe peut apparaître dans l’historique des commandes
+ou dans la liste des processus.
+
 ## Confidentialité et accès
 
 - GeoLens n’envoie aucune télémétrie d’utilisation. Le navigateur peut télécharger le fond de

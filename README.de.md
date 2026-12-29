@@ -318,6 +318,10 @@ aktuellen Benutzernamen und das aktuelle Passwort Ihres Administratorkontos. Das
 `.env` dient der Ersteinrichtung. Das Skript lädt öffentliche Daten von mehreren Websites
 herunter. Siehe [Downloadgrößen und Optionen](scripts/README.md).
 
+Geben Sie die Zugangsdaten ein, wenn die Anleitung dazu auffordert. Bei Verwendung der
+Optionen `--username/--password` kann das Passwort im Shell-Verlauf oder in der Prozessliste
+erscheinen.
+
 ## Datenschutz und Zugriff
 
 - GeoLens sendet keine Nutzungsdaten zur Telemetrie. Der Browser kann die Standardbasiskarte von

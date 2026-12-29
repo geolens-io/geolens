@@ -286,6 +286,9 @@ seeder](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder) with
 admin username and password. The password in `.env` is for initial setup. The script downloads
 public data from several sites. See [download sizes and options](scripts/README.md).
 
+Use the prompts in the guide. If you pass credentials with the seeder’s
+`--username/--password` flags, your password can appear in shell history or the process list.
+
 ## Privacy and access
 
 - GeoLens sends no product usage telemetry. Browsers can fetch the default basemap from
