@@ -259,6 +259,8 @@ def test_nightly_hardening_specs_run_only_in_the_dedicated_projects(tmp_path):
     assert hardening.returncode == 0, hardening.stderr
     assert re.search(r"^--output=test-results/.+", hardening.stdout, re.MULTILINE)
     assert "--reporter=line,json" in hardening.stdout.splitlines()
+    timeout = re.search(r"^--global-timeout=(\d+)$", hardening.stdout, re.MULTILINE)
+    assert timeout and 0 < int(timeout[1]) <= 4 * 60_000
     assert set(re.findall(r"--project=(.*)", hardening.stdout)) == {
         "chromium-hardening",
         "chromium-hardening-dark",
@@ -310,6 +312,21 @@ def test_nightly_failure_report_names_the_failed_browser_project(tmp_path):
     result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
     assert result.returncode == 0, result.stderr
     assert "chromium-hardening-dark" in output.read_text()
+
+
+def test_nightly_reports_suite_timeouts_without_publishing_error_details(tmp_path):
+    _require_jq()
+    report = tmp_path / "playwright-hardening-summary.json"
+    report.write_text(
+        json.dumps({"suites": [], "errors": [{"message": "Timed out in local setup"}]})
+    )
+    step = _named_step("ci.yml", "e2e-test", "Summarize failing specs")
+    output = tmp_path / "output"
+    result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
+    assert result.returncode == 0, result.stderr
+    text = output.read_text()
+    assert report.name in text and "suite error" in text.lower()
+    assert "local setup" not in text
 
 
 def _attach(tmp_path: Path, verify_body: str, **env: str):
