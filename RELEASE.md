@@ -105,14 +105,15 @@ commit:
 2. Tag the tested commit on `main` as `vX.Y.Z`. This starts the image build
    and queues the package approvals. Wait for Release to succeed before
    approving packages.
-3. Once the Release job publishes a GA tag as the latest release, it dispatches
-   a `geolens-release` event to `geolens-io/getgeolens.com`, which opens a PR
-   syncing the vendored docs contract, OpenAPI snapshot, and installer, and
-   starts the marketplace image rebuild in `geolens-io/geolens-deploy` (see
-   `.github/workflows/release.yml`'s "Notify downstream targets of the
-   release" step). A target whose token isn't configured is skipped with a
-   notice. One whose token can't be made, or whose dispatch is refused, logs a
-   warning and marks that step failed. Either way the release still publishes.
+3. For the latest stable release, [Release](.github/workflows/release.yml)
+   sends `geolens-release` to `geolens-io/getgeolens.com` for the site sync
+   and `geolens-io/geolens-examples` for the client pin update. It also starts
+   `image-rebuild.yml` in `geolens-io/geolens-deploy` for marketplace images.
+   Check the **Release dispatches** summary for skipped or failed targets.
+   Review the newsletter status there too. With Buttondown configured, the
+   workflow can schedule curated notes for delivery in 24 hours.
+   A missing token skips a target. Token creation or dispatch failures warn
+   and fail the notification step. The release stays published.
 4. SDK, CLI and MCP server publishes (including the MCP Registry entry) pause
    for one-click approval before they ship; image and release builds do not.
 5. Check each publisher's verification summary. To check the public bundle
@@ -123,6 +124,30 @@ commit:
    A missing `image-digests.json` fails this check except for versions through
    `v1.37.0` published before December 13, 2026 UTC. For those releases the
    summary reports which images pulled and marks their digests unverified.
+
+## Checking downstream updates
+
+Run `gh release view --json tagName` in the GeoLens checkout to confirm the
+latest stable release is `vX.Y.Z`. A version bump on `main` can precede publication.
+
+In `getgeolens.com`, check the `release-sync.yml` run for that tag. Review
+the sync PR if it found changes to the docs contract, OpenAPI snapshot,
+installer or CLI schemas. Once the site updates, check that
+`https://getgeolens.com/docs-contract.json` reports version `X.Y.Z` and that
+`https://getgeolens.com/install.sh` matches `scripts/install.sh` at `vX.Y.Z`
+byte for byte.
+
+In `geolens-examples`, find the `chore/pins-auto` PR. If the workflow opened
+an issue instead, open the PR from the linked branch before editing it.
+The examples workflow polls for up to 30 minutes for PyPI to serve `geolens`, `geolens-cli` and
+`geolens-mcp` at `X.Y.Z`, npm to serve `@geolens/sdk` at that version and
+`https://demo.getgeolens.com/api/health` to report the same `version`.
+
+Once all four packages and the demo match, check **Verify examples** on
+the PR's final commit. If the wait timed out or the last three-engine run
+covered an earlier commit, run `gh workflow run verify.yml --ref chore/pins-auto`
+from the examples checkout. Confirm that Chromium, Firefox and WebKit
+passed on that SHA before merging. Ordinary PR runs cover Chromium only.
 
 ## Retrying verification
 
