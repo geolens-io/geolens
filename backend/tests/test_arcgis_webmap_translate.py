@@ -1916,12 +1916,18 @@ class TestLayerSettingsSweep:
         }
         assert "layer_effect" in _kinds(_translate(webmap))
 
-    def test_renderer_transparency_lowers_the_layer_opacity(self) -> None:
-        layer = {
-            "opacity": 0.5,
-            "layerDefinition": {"drawingInfo": {"transparency": 40}},
-        }
-        assert _translate(_webmap(layer)).layers[0].opacity == 0.3
+    @pytest.mark.parametrize(
+        ("authored", "expected"),
+        [({"opacity": 0.5}, 0.5), ({"opacity": 1}, 1.0), ({}, 0.6)],
+    )
+    def test_layer_opacity_replaces_the_drawing_transparency(
+        self, authored: dict, expected: float
+    ) -> None:
+        webmap = _webmap({"layerDefinition": {"drawingInfo": {"transparency": 40}}})
+        layer = webmap["operationalLayers"][0]
+        layer.pop("opacity", None)
+        layer.update(authored)
+        assert _translate(webmap).layers[0].opacity == expected
 
 
 def _unknown_in(path: list, webmap: dict) -> dict:
