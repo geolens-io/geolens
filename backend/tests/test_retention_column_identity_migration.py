@@ -24,6 +24,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 _PREVIOUS = "0113_users_case_insensitive_names"
+_TARGET = "0119_lineage_drop_account_name"
 _TITLE_PREFIX = "migration-0114-"
 
 
@@ -63,6 +64,12 @@ async def _set(dataset_id: str, assignments: str) -> None:
     )
 
 
+async def _dataset_with_active_retention() -> str:
+    dataset_id = await _dataset()
+    await _set(dataset_id, "retention_column = 'seen_at', retention_days = 30")
+    return dataset_id
+
+
 @pytest.fixture
 async def previous_revision():
     try:
@@ -82,8 +89,7 @@ async def previous_revision():
 async def test_migration_pauses_existing_policies_and_accepts_old_writers(
     previous_revision,
 ) -> None:
-    dataset_id = await _dataset()
-    await _set(dataset_id, "retention_column = 'seen_at', retention_days = 30")
+    dataset_id = await _dataset_with_active_retention()
     up = run_alembic("upgrade", "heads")
     assert up.returncode == 0, up.stderr
     assert await _columns() == [
@@ -101,6 +107,78 @@ async def test_migration_pauses_existing_policies_and_accepts_old_writers(
     assert tuple(rows[0]) == (None, None, "seen_at", "30")
     await _set(dataset_id, "retention_column = 'seen_at', retention_days = 7")
     await _set(dataset_id, "retention_column = NULL, retention_days = NULL")
+
+
+def _expect_lock_timeout(lock: str) -> None:
+    engine = sa.create_engine(
+        settings.test_database_url_sync, poolclass=sa.pool.NullPool
+    )
+    with engine.connect() as holder:
+        # Release the blocker even if a migration loses its own lock timeout.
+        holder.exec_driver_sql("SET LOCAL idle_in_transaction_session_timeout = '40s'")
+        holder.exec_driver_sql(lock)
+        failed = run_alembic("upgrade", _TARGET)
+    assert failed.returncode != 0
+    assert "lock timeout" in failed.stderr
+
+
+async def _assert_revision(revision: str) -> None:
+    assert await fresh_query("SELECT version_num FROM catalog.alembic_version") == [
+        (revision,)
+    ]
+
+
+async def _assert_paused_upgrade(dataset_id: str, revision: str, lineage: str) -> None:
+    await _assert_revision(revision)
+    rows = await fresh_query(
+        "SELECT d.retention_column, d.retention_days, d.paused_retention, r.lineage_summary "
+        "FROM catalog.datasets d JOIN catalog.records r ON r.id = d.record_id "
+        "WHERE d.id = CAST(:id AS uuid)",
+        {"id": dataset_id},
+    )
+    assert rows == [(None, None, {"column": "seen_at", "days": 30}, lineage)]
+    usable = await fresh_query(
+        "SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+        "WHERE c.relnamespace = 'catalog'::regnamespace AND i.indisready AND i.indisvalid"
+    )
+    assert {
+        "ix_record_keywords_search_vector",
+        "ix_record_contacts_search_vector",
+        "ix_record_contacts_trgm",
+        "ix_dataset_refresh_runs_claimed_at",
+        "ix_dataset_refresh_runs_finished_at",
+    } <= {name for (name,) in usable}
+
+
+async def test_interrupted_upgrade_preserves_the_pause_and_retries_unstamped_indexes(
+    previous_revision,
+) -> None:
+    dataset_id = await _dataset_with_active_retention()
+    original = 'Centroids computed from "Roads", created by editor on 2026-12-01.'
+    await fresh_query(
+        "UPDATE catalog.records SET lineage_summary = :lineage, "
+        "derived_from = jsonb_build_object('operation', 'centroid', 'created_at', '2026-12-01') "
+        "WHERE id = (SELECT record_id FROM catalog.datasets WHERE id = CAST(:id AS uuid))",
+        {"id": dataset_id, "lineage": original},
+    )
+
+    _expect_lock_timeout("LOCK TABLE catalog.datasets IN ACCESS EXCLUSIVE MODE NOWAIT")
+    await _assert_revision(_PREVIOUS)
+    assert await _columns() == []
+    active = await fresh_query(
+        "SELECT retention_column, retention_days FROM catalog.datasets WHERE id = CAST(:id AS uuid)",
+        {"id": dataset_id},
+    )
+    assert active == [("seen_at", 30)]
+
+    _expect_lock_timeout("LOCK TABLE catalog.records IN ACCESS EXCLUSIVE MODE NOWAIT")
+    await _assert_paused_upgrade(dataset_id, "0117_map_layer_reads", original)
+
+    retry = run_alembic("upgrade", _TARGET)
+    assert retry.returncode == 0, retry.stderr
+    await _assert_paused_upgrade(
+        dataset_id, _TARGET, 'Centroids computed from "Roads", created on 2026-12-01.'
+    )
 
 
 @pytest.mark.rls

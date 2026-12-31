@@ -6,12 +6,15 @@ PostGIS + pgvector + pg_trgm + unaccent on PostgreSQL.
 
 ## Transaction model (and `CREATE INDEX CONCURRENTLY`)
 
-`env.py` runs the whole migration run inside **one** transaction
-(`do_run_migrations` → `with context.begin_transaction(): context.run_migrations()`),
-which is Alembic's default for transactional-DDL PostgreSQL. This means an
-`alembic upgrade` is **atomic**: if any migration in the run fails, the entire
-run rolls back (no partial/resumable schema). This is the intended, safer
-behavior.
+On PostgreSQL a failed upgrade rolls back only the work since the last
+commit. Alembic starts a transaction for the revisions, but entering an
+`autocommit_block()` commits all preceding work. Each successful statement
+in the block commits separately.
+
+If a later revision fails, an index can exist even when
+`catalog.alembic_version` still points to the revision before its creation.
+Keep old workers stopped. Check the recorded revision and the affected
+objects before retrying. Follow the [upgrade recovery procedure](../../RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback).
 
 `env.py` performs a `connection.rollback()` immediately after the raw `COMMIT`
 that persists its preamble DDL (schema + version table). That rollback clears
@@ -20,9 +23,8 @@ owns a real, committing transaction. **Without it, `op.get_context().autocommit_
 raises `AssertionError`** (`context.begin_transaction()` would return a
 `nullcontext` and never set `ctx._transaction`).
 
-Because the run is one transaction, statements that **cannot** run inside a
-transaction (notably `CREATE INDEX CONCURRENTLY`) must use an autocommit escape
-hatch:
+Use an autocommit block for statements such as `CREATE INDEX CONCURRENTLY`
+that PostgreSQL forbids inside a transaction.
 
 ```python
 def upgrade() -> None:
@@ -80,10 +82,9 @@ def upgrade() -> None:
         op.execute("ALTER TABLE catalog.<t> VALIDATE CONSTRAINT <name>")
 ```
 
-Important: inside `env.py`'s single transaction (i.e. **without** an
-`autocommit_block`), `NOT VALID` + `VALIDATE` gives **no** concurrency benefit.
-The `ACCESS EXCLUSIVE` from `ADD ... NOT VALID` is held until commit, so the
-split only helps when `VALIDATE` runs in a separate (autocommit) transaction.
+PostgreSQL holds the `ACCESS EXCLUSIVE` lock from `ADD ... NOT VALID` until
+commit. Running `VALIDATE` in the same transaction keeps that lock for the
+entire scan.
 Migration `0018` (`chk_ingest_jobs_status`) is deliberately left as a single
 `ADD CONSTRAINT`: `ingest_jobs` is small/transient, so its full-scan validation
 is cheap and re-validating an already-released migration is unwarranted churn.
