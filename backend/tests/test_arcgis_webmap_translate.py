@@ -1918,7 +1918,12 @@ class TestLayerSettingsSweep:
 
     @pytest.mark.parametrize(
         ("authored", "expected"),
-        [({"opacity": 0.5}, 0.5), ({"opacity": 1}, 1.0), ({}, 0.6)],
+        [
+            ({"opacity": 0.5}, 0.5),
+            ({"opacity": 1}, 1.0),
+            ({"opacity": 0}, 0.0),
+            ({}, 0.6),
+        ],
     )
     def test_layer_opacity_replaces_the_drawing_transparency(
         self, authored: dict, expected: float
