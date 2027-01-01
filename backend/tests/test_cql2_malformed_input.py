@@ -198,6 +198,54 @@ async def test_a_literal_of_the_wrong_type_is_a_400(
     assert "detail" in resp.json()
 
 
+_BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", _SEARCH_AND_RECORDS)
+@pytest.mark.parametrize(
+    ("lang", "expr", "fragment"),
+    [
+        ("cql2-text", "ENVELOPE(1 2 3 4) - srid = 1", "not evaluable"),
+        ("cql2-text", "SRID=4326;POINT(1 2) LIKE title", "not evaluable"),
+        ("cql2-text", "title * 2 = 1", "not evaluable"),
+        ("cql2-text", "srid = title", "not evaluable"),
+        ("cql2-text", "srid = 99999999999", "not evaluable"),
+        ("cql2-text", "S_INTERSECTS(POINT(1 2), title)", "not evaluable"),
+        (
+            "cql2-json",
+            '{"op":"s_intersects","args":[{"property":"geometry"},'
+            + _BAD_POLYGON
+            + "]}",
+            "Invalid spatial filter geometry",
+        ),
+    ],
+)
+async def test_a_filter_the_database_would_refuse_is_a_400(
+    client: AsyncClient, route: str, lang: str, expr: str, fragment: str
+):
+    resp = await client.get(
+        _SEARCH_AND_RECORDS[route], params={"filter-lang": lang, "filter": expr}
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert fragment in resp.json()["detail"]
+
+
+@pytest.mark.anyio
+async def test_an_unusable_geometry_on_the_items_route_is_a_400(
+    client: AsyncClient,
+    filter_dataset: Dataset,  # noqa: F811
+):
+    for literal in ("POLYGON((0 0,1 1))", "SRID=3857;POINT(1 2)"):
+        resp = await client.get(
+            _items_url(filter_dataset),
+            params={"filter": f"S_INTERSECTS(geometry, {literal})"},
+        )
+        assert resp.status_code == 400, resp.text
+        assert resp.json()["detail"] == "Invalid spatial filter geometry"
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("route", _SEARCH_AND_RECORDS)
 @pytest.mark.parametrize(

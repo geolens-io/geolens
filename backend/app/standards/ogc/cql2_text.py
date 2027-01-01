@@ -8,7 +8,8 @@ https://github.com/geopython/pygeofilter, which no release includes yet.
 Only the rules those changes touch are carried here. They override the rules of
 the same name in the installed grammar, so everything else still comes from the
 installed package. ``test_cql2_text_grammar.py`` fails once the installed
-package parses these filters by itself; this module can then be deleted.
+package parses these filters by itself; this module can then be deleted. Only
+``neg`` would be lost, which lets a minus sign stand before a property.
 
 The grammar rules and ``SINGLE_QUOTED`` are adapted from pygeofilter:
 
@@ -56,19 +57,24 @@ _OVERRIDES = rf"""
 """
 
 
-def _unescape(match: re.Match) -> str:
+def _unescape(match: re.Match[str]) -> str:
     # Other backslashes stay: LIKE reads them as its own escapes.
     return "'" if match[0] == "''" or match[1] == "'" else match[0]
 
 
 @functools.cache
 def _parser() -> Any:
-    from lark import Lark
+    from lark import Lark, v_args
+    from pygeofilter import ast
     from pygeofilter.parsers.cql2_text import parser as installed
 
     class Transformer(installed.CQLTransformer):
         def SINGLE_QUOTED(self, token: str) -> str:
             return re.sub(r"''|\\(.)", _unescape, token[1:-1], flags=re.DOTALL)
+
+        @v_args(inline=True)
+        def neg(self, value: Any) -> Any:
+            return ast.Mul(-1, value) if isinstance(value, ast.Node) else -value
 
     grammar = Path(installed.__file__).with_name("grammar.lark")
     return Lark(

@@ -1,4 +1,4 @@
-"""CQL2 text precedence, negation and quoting, on every route that takes a filter.
+"""CQL2 text precedence, negation, quoting and nesting, on every route that takes a filter.
 
 AND binds tighter than OR, NOT tighter than both, and a quote inside a string is
 written ``''`` or ``\\'``. Each text filter has to return the same rows as its
@@ -17,7 +17,11 @@ from sqlalchemy import text
 
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.standards.ogc.cql2_text import parse
-from app.standards.ogc.filtering import compile_feature_cql2
+from app.standards.ogc.filtering import (
+    MAX_FEATURE_FILTER_LENGTH,
+    MAX_FILTER_DEPTH,
+    compile_feature_cql2,
+)
 
 from tests.factories import create_dataset, get_user_id
 from tests.test_ogc_features_filter import (  # noqa: F401 -- fixture
@@ -157,6 +161,43 @@ CASES = {
         ),
         {6},
     ),
+    "mixed_case_keywords": (
+        "nOt (cat = 2 oR cat = 3) aNd height < 50 Or name = 'Beta' And cat = 2",
+        _op(
+            "or",
+            _op(
+                "and",
+                _op("not", _op("or", _eq("cat", 2), _eq("cat", 3))),
+                _op("<", _HEIGHT, 50),
+            ),
+            _op("and", _eq("name", "Beta"), _eq("cat", 2)),
+        ),
+        {1, 2, 6},
+    ),
+    "no_spaces_around_parentheses": (
+        "(cat=1)or(cat=2)and(name='Beta')",
+        _op("or", _eq("cat", 1), _op("and", _eq("cat", 2), _eq("name", "Beta"))),
+        {1, 2},
+    ),
+    "between_and_b_or_c": (
+        "height BETWEEN 1 AND 5 AND cat = 2 OR cat = 4",
+        _op(
+            "or",
+            _op("and", _op("between", _HEIGHT, 1, 5), _eq("cat", 2)),
+            _eq("cat", 4),
+        ),
+        {2, 3, 6},
+    ),
+    "double_quote_in_a_string": (
+        """name = 'a " b' OR x IS NULL OR name = 'c " d'""",
+        _op(
+            "or",
+            _eq("name", 'a " b'),
+            _op("isNull", {"property": "x"}),
+            _eq("name", 'c " d'),
+        ),
+        {6},
+    ),
 }  # fmt: skip
 
 
@@ -241,6 +282,8 @@ REFUSED = {
     "escaped_closing_quote": (r"name = 'x\'", "Invalid CQL2"),
     "bare_literal": ("NOT (cat = 1 OR 'x')", "Invalid CQL2"),
     "double_not": ("NOT NOT cat = 1", "Invalid CQL2"),
+    "negated_property": ("NOT (cat = 1 OR -cat = 1)", "Unsupported CQL2"),
+    "negated_string": ("-'a' = name", "Invalid CQL2"),
 }
 
 
@@ -278,22 +321,158 @@ def test_an_unescaped_string_is_only_ever_a_bind(literal: str, value: str):
     assert [bind.value for bind in binds] == [value]
 
 
+@pytest.mark.parametrize(
+    ("expr", "sql"),
+    [
+        (
+            """"o'brien" IS NULL AND x = 2""",
+            """("o'brien" IS NULL AND x = :cql2_0)""",
+        ),
+        ('"my x col" = 1 AND x = 2', '("my x col" = :cql2_0 AND x = :cql2_1)'),
+        (
+            "android = 1 OR order_id = 2 AND notes = 3",
+            "(android = :cql2_0 OR order_id = :cql2_1 AND notes = :cql2_2)",
+        ),
+    ],
+)
+def test_column_names_survive_quotes_letters_and_keywords(expr: str, sql: str):
+    columns = ["o'brien", "my x col", "x", "android", "order_id", "notes"]
+
+    compiled, _ = compile_feature_cql2(
+        expr, "cql2-text", dict.fromkeys(columns, "integer")
+    )
+
+    assert compiled == sql
+
+
+CATALOG_ROUTES = ["/collections/datasets/items", "/search/datasets/"]
+
+
+@pytest.fixture
+async def titled(test_db_session) -> dict[int, str]:
+    """Two public datasets by srid, with a title no other test matches."""
+    admin_id = await get_user_id(test_db_session, "admin")
+    titles = {srid: f"{uuid.uuid4().hex[:8]} {srid}" for srid in (4326, 2263)}
+    for srid, title in titles.items():
+        await create_dataset(
+            test_db_session,
+            created_by=admin_id,
+            name=title,
+            visibility="public",
+            srid=srid,
+        )
+    return titles
+
+
+async def _srids(client: AsyncClient, route: str, titled: dict, expr: str) -> set[int]:
+    lang = "cql2-json" if expr.startswith("{") else "cql2-text"
+    resp = await client.get(
+        route, params={"filter": expr, "filter-lang": lang, "limit": 200}
+    )
+    assert resp.status_code == 200, resp.text
+    return {srid for srid, title in titled.items() if json.dumps(title) in resp.text}
+
+
 @pytest.mark.anyio
-@pytest.mark.parametrize("route", ["features", "records", "search"])
-async def test_deeply_nested_not_never_answers_500(
+@pytest.mark.parametrize("route", CATALOG_ROUTES)
+async def test_unary_minus_negates_a_property(
+    client: AsyncClient, titled: dict[int, str], route: str
+):
+    assert await _srids(client, route, titled, "-srid = -4326") == {4326}
+
+
+def _nested_text(levels: int, name: str, value: int, *, negated: bool) -> str:
+    """``levels`` operators over a comparison, which is one more level.
+
+    Each form is true exactly where ``name`` is ``value``: the operands added
+    around the innermost comparison never change the result.
+    """
+    never = f"{name} = -1"
+    expr = f"{name} = {value}"
+    if negated:
+        assert levels % 4 == 0
+        for _ in range(levels // 2):
+            expr = f"NOT ({never} OR {expr})"
+        return expr
+    for level in range(levels):
+        expr = f"({name} > 0 AND {expr})" if level % 2 else f"({never} OR {expr})"
+    return expr
+
+
+def _nested_json(levels: int, name: str, value: int, *, negated: bool) -> str:
+    never, expr = _eq(name, -1), _eq(name, value)
+    if negated:
+        assert levels % 4 == 0
+        for _ in range(levels // 2):
+            expr = _op("not", _op("or", never, expr))
+    else:
+        for level in range(levels):
+            expr = (
+                _op("and", _op(">", {"property": name}, 0), expr)
+                if level % 2
+                else _op("or", never, expr)
+            )
+    return json.dumps(expr, separators=(",", ":"))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("nested", [_nested_text, _nested_json])
+@pytest.mark.parametrize("negated", [True, False])
+async def test_nesting_up_to_the_limit_returns_the_right_rows(
     client: AsyncClient,
     filter_dataset: Dataset,  # noqa: F811
-    route: str,
+    titled: dict[int, str],
+    nested,
+    negated: bool,
 ):
-    url, predicate = {
-        "features": (_items_url(filter_dataset), "cat = 1"),
-        "records": ("/collections/datasets/items", "srid = 1"),
-        "search": ("/search/datasets/", "srid = 1"),
-    }[route]
-    for depth in (20, 400, 1_500):
-        expr = "NOT (" * depth + predicate + ")" * depth
-        resp = await client.get(url, params={"filter": expr})
-        assert resp.status_code in (200, 400), (depth, resp.text[:200])
+    levels = MAX_FILTER_DEPTH - 1
+    if negated:
+        levels -= levels % 4
+
+    for route in CATALOG_ROUTES:
+        expr = nested(levels, "srid", 2263, negated=negated)
+        assert await _srids(client, route, titled, expr) == {2263}
+    lang = "cql2-json" if nested is _nested_json else "cql2-text"
+    expr = nested(levels, "cat", 2, negated=negated)
+    assert await _ids(client, filter_dataset, expr, lang) == {2, 3}
+
+
+TOO_DEEP = [
+    (nested, negated, levels)
+    for nested in (_nested_text, _nested_json)
+    for negated in (True, False)
+    for levels in (MAX_FILTER_DEPTH + 2, 100, 180)
+    if len(nested(levels, "srid", 2, negated=negated)) < MAX_FEATURE_FILTER_LENGTH
+]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("nested", "negated", "levels"), TOO_DEEP)
+async def test_nesting_past_the_limit_is_a_400(
+    client: AsyncClient,
+    filter_dataset: Dataset,  # noqa: F811
+    nested,
+    negated: bool,
+    levels: int,
+):
+    lang = "cql2-json" if nested is _nested_json else "cql2-text"
+    for route, name in [(r, "srid") for r in CATALOG_ROUTES] + [
+        (_items_url(filter_dataset), "cat")
+    ]:
+        expr = nested(levels, name, 2, negated=negated)
+        resp = await client.get(route, params={"filter": expr, "filter-lang": lang})
+        assert resp.status_code == 400, (route, resp.text[:200])
+        assert "nests too deeply" in resp.json()["detail"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", CATALOG_ROUTES)
+async def test_a_long_run_of_one_operator_is_one_level(
+    client: AsyncClient, titled: dict[int, str], route: str
+):
+    expr = " OR ".join([f"srid = {n}" for n in range(1, 400)] + ["srid = 2263"])
+
+    assert await _srids(client, route, titled, expr) == {2263}
 
 
 # What the carried rules correct, with a filter that names the intended grouping

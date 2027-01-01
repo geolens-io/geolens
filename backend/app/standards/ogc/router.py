@@ -69,8 +69,10 @@ from app.standards.ogc.items_stream import (
 from app.standards.ogc.filtering import (
     MAX_FEATURE_FILTER_BINDS,
     MAX_FEATURE_FILTER_LENGTH,
+    MAX_FILTER_DEPTH,
     build_feature_queryables_response,
     compile_feature_cql2_ast,
+    cql2_fault_detail,
     feature_queryable_columns,
     parse_feature_cql2,
 )
@@ -697,7 +699,7 @@ FILTER_BAD_REQUEST_RESPONSE = {
         "collection does not publish, or uses an operator this server does not "
         "implement; when it is longer than "
         f"{MAX_FEATURE_FILTER_LENGTH:,} characters; when it nests deeper than "
-        "the parser will walk; or when it expands to more than "
+        f"{MAX_FILTER_DEPTH} levels; or when it expands to more than "
         f"{MAX_FEATURE_FILTER_BINDS:,} bound parameters. The last two are "
         "resource bounds rather than syntax errors, so the filter can be valid "
         "CQL2 and still be declined: an `IN` list reaches the parameter "
@@ -1172,13 +1174,13 @@ async def get_collection_items(
     except DBAPIError as exc:
         # Filter type faults are caller errors; operational failures remain
         # retryable. DBAPIError also covers asyncpg bind errors with no narrower subclass.
-        caller_predicate = cql2_where is not None or bool(property_filters)
-        if caller_predicate and is_caller_type_fault(exc):
-            source = "CQL2 filter" if cql2_where is not None else "Property filter"
+        if cql2_where is not None and (detail := cql2_fault_detail(exc)):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
+        if property_filters and is_caller_type_fault(exc):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=(
-                    f"{source} is not evaluable against this collection's "
+                    "Property filter is not evaluable against this collection's "
                     "property types"
                 ),
             )

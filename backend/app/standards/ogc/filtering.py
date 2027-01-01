@@ -20,15 +20,24 @@ from decimal import Decimal
 from collections.abc import Callable
 from typing import Any
 
+import structlog
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import DBAPIError
 
 from app.core.db.pg_ranges import check_pg_value_range
+from app.core.db.sqlstate import (
+    GEOMETRY_FAULT_SQLSTATE,
+    is_caller_type_fault,
+    sqlstate,
+)
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.standards.ogc.cql2_text import STRING_LITERAL
 from app.standards.ogc.cql2_text import parse as parse_cql2_text
 from app.standards.ogc.utils import build_url
 from app.modules.catalog.search.schemas import OGCRecordResponse
+
+logger = structlog.stdlib.get_logger(__name__)
 
 
 class DatasetQueryables(BaseModel):
@@ -126,6 +135,34 @@ def _refuse_nul_in_json(node: Any) -> None:
             )
 
 
+def _refuse_deep_nesting(root: Any) -> None:
+    """Raise HTTPException(400) where a filter nests past ``MAX_FILTER_DEPTH``.
+
+    A run of one AND or OR counts once: it parses as a chain as deep as it is
+    long, and SQLAlchemy flattens it. The walk keeps its own list of nodes, so
+    it needs no recursion.
+    """
+    from pygeofilter import ast as pgf_ast
+
+    pending = [(root, 1)]
+    while pending:
+        node, depth = pending.pop()
+        if depth > MAX_FILTER_DEPTH:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_FILTER_TOO_DEEP_DETAIL,
+            )
+        for child in node if isinstance(node, list) else node.get_sub_nodes():
+            if isinstance(child, pgf_ast.Attribute) or not isinstance(
+                child, (pgf_ast.Node, list)
+            ):
+                continue
+            same_run = isinstance(node, pgf_ast.Combination) and type(child) is type(
+                node
+            )
+            pending.append((child, depth if same_run else depth + 1))
+
+
 def parse_cql2_filter(filter_expr: str, filter_lang: str) -> Any:
     """Parse a CQL2 filter expression into an AST.
 
@@ -137,8 +174,23 @@ def parse_cql2_filter(filter_expr: str, filter_lang: str) -> Any:
         Parsed AST from pygeofilter.
 
     Raises:
-        HTTPException(400): On unsupported filter-lang or invalid expression.
+        HTTPException(400): On unsupported filter-lang, invalid expression or
+            nesting past ``MAX_FILTER_DEPTH``.
     """
+    try:
+        ast_root = _parse_cql2(filter_expr, filter_lang)
+    except RecursionError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_FILTER_TOO_DEEP_DETAIL,
+        )
+    # A member list that isn't a list fails here, where the nodes are first walked.
+    with _malformed_filter_is_400():
+        _refuse_deep_nesting(ast_root)
+    return ast_root
+
+
+def _parse_cql2(filter_expr: str, filter_lang: str) -> Any:
     from lark.exceptions import (
         UnexpectedCharacters,
         UnexpectedInput,
@@ -154,7 +206,7 @@ def parse_cql2_filter(filter_expr: str, filter_lang: str) -> Any:
             UnexpectedInput,
             ValueError,
             KeyError,
-            RecursionError,
+            TypeError,
         ) as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -177,17 +229,16 @@ def parse_cql2_filter(filter_expr: str, filter_lang: str) -> Any:
                 )
             _refuse_nul_in_json(filter_dict)
             filter_dict = _normalize_cql2_json(filter_dict)
-        except (ValueError, RecursionError) as e:  # JSONDecodeError is a ValueError
+        except ValueError as e:  # JSONDecodeError is a ValueError
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid CQL2 expression: {e}",
             )
         # pygeofilter's json walker raises bare Exception on an embedded filter-lang
-        # key and RecursionError on deep nesting; every parse failure on caller input
-        # is a 400.
+        # key; every parse failure on caller input is a 400.
         try:
             expression = parse(filter_dict)
-        except HTTPException:
+        except (HTTPException, RecursionError):
             raise
         except (
             Exception
@@ -517,6 +568,31 @@ def _extent_evaluator() -> type:
     return ExtentEvaluator
 
 
+def _translation_detail(exc: Exception) -> str:
+    if isinstance(exc, RecursionError):
+        return _FILTER_TOO_DEEP_DETAIL
+    return f"Invalid CQL2 expression: {exc}"
+
+
+def cql2_fault_detail(exc: DBAPIError) -> str | None:
+    """Return the 400 detail for a database error that a CQL2 filter caused.
+
+    None when the filter isn't to blame. Call it only for a statement that
+    carries a caller's filter. The same codes can come from a fault of our own,
+    so each refusal is logged.
+    """
+    if is_caller_type_fault(exc):
+        detail = "CQL2 filter is not evaluable against this collection's property types"
+    elif sqlstate(exc) == GEOMETRY_FAULT_SQLSTATE:
+        detail = "Invalid spatial filter geometry"
+    else:
+        return None
+    logger.warning(
+        "cql2_filter_refused_by_database", sqlstate=sqlstate(exc), error=str(exc.orig)
+    )
+    return detail
+
+
 def apply_cql2_filter(
     stmt: Any,
     filter_expr: str,
@@ -550,8 +626,7 @@ def apply_cql2_filter(
         raise
     except Exception as e:  # broad: to_filter errors vary by unsupported CQL2 shape
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid CQL2 expression: {e}",
+            status_code=status.HTTP_400_BAD_REQUEST, detail=_translation_detail(e)
         )
     return stmt.where(sa_filter)
 
@@ -622,13 +697,14 @@ MAX_FEATURE_FILTER_BINDS = 1_000
 # of ``:param_10``. A name that is not a compiled bind is handed back as is.
 _BIND_NAME_RE = re.compile(r"(?<!:):(\w+)")
 
-# A filter can nest deeper than the interpreter recursion limit while staying
-# inside MAX_FEATURE_FILTER_LENGTH: ``a=1 OR `` is 8 chars, so a 10,000-char
-# filter reaches ~1,250 levels against a default limit of 1,000.
-# RecursionError subclasses RuntimeError, so it escapes every ValueError-only
-# except clause except ``parse_cql2_filter``, which covers only the parse. The
-# remaining recursive walks raise it through the same coded 400.
+# A run of ANDs or ORs inside MAX_FEATURE_FILTER_LENGTH can still pass the
+# interpreter recursion limit: ``a=1 OR `` is 8 chars, so a 10,000-char filter
+# reaches ~1,250 terms against a default limit of 1,000. RecursionError
+# subclasses RuntimeError, so it escapes every ValueError-only except clause;
+# each recursive walk raises it through this coded 400.
 _FILTER_TOO_DEEP_DETAIL = "Invalid CQL2 expression: filter nests too deeply"
+# SQLAlchemy compiles the filter after these guards, so depth is checked at parse.
+MAX_FILTER_DEPTH = 50
 
 _GEOMETRY_MARKER = "geometry"
 
@@ -1119,14 +1195,13 @@ def _quote_single_char_attributes(expr: str) -> str:
     pygeofilter's unquoted-attribute token needs at least two
     characters, so a conforming client filtering on a common GIS column
     like ``x`` gets a parse error even though queryables advertises it —
-    ``"x"`` parses fine, so quote the bare form. String literals are held
-    out verbatim; outside strings a lone letter can only be an identifier
-    (keywords/functions/units are longer, ``1e5``-style exponents are
-    protected by the lookarounds). Already-quoted or dotted names are
-    left alone.
+    ``"x"`` parses fine, so quote the bare form. String literals and quoted
+    names are held out verbatim; outside them a lone letter can only be an
+    identifier (keywords/functions/units are longer, ``1e5``-style exponents
+    are protected by the lookarounds). Dotted names are left alone.
     """
-    # The second branch takes an unterminated string whole, so the scan stays linear.
-    parts = re.split(rf"({STRING_LITERAL}|'[\s\S]*)", expr)
+    # The last branch takes an unterminated string whole, so its letters aren't quoted.
+    parts = re.split(rf"(\"[^\"]*\"|{STRING_LITERAL}|'[\s\S]*)", expr)
     for i in range(0, len(parts), 2):
         parts[i] = re.sub(r'(?<![\w".])([A-Za-z])(?![\w".(])', r'"\1"', parts[i])
     return "".join(parts)
@@ -1258,8 +1333,7 @@ def compile_feature_cql2_ast(
         Exception
     ) as e:  # broad: same contract as apply_cql2_filter — 400 on caller input
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid CQL2 expression: {e}",
+            status_code=status.HTTP_400_BAD_REQUEST, detail=_translation_detail(e)
         )
 
     from sqlalchemy import bindparam

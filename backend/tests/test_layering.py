@@ -1400,9 +1400,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/db/tenant_adoption_sql.py": 2076,
     # Adoption coordinates resumable tenant transactions with ownership and ACL repair.
     "backend/app/core/db/tenant_adoption.py": 1233,
-    # CQL2 parsing, feature-filter validation, record-filter literal handling and
-    # the requester's spatial extent share one pygeofilter walk.
-    "backend/app/standards/ogc/filtering.py": 1344,
+    # CQL2 parsing, its depth limit, feature-filter validation, record-filter literal
+    # handling and the requester's spatial extent share one pygeofilter AST.
+    "backend/app/standards/ogc/filtering.py": 1418,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
     "backend/app/modules/auth/router.py": 1589,
@@ -1535,7 +1535,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate, and the
     # facet counts take the search's dates and needs_attention.
-    "backend/app/modules/catalog/search/router.py": 1520,
+    "backend/app/modules/catalog/search/router.py": 1523,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
@@ -2261,6 +2261,39 @@ def test_no_module_level_provider_sdk_imports_in_processing() -> None:
             f"git grep failed unexpectedly: rc={result.returncode}\n"
             f"stderr: {result.stderr}"
         )
+
+
+_CQL_TEXT_PARSER_RE = re.compile(
+    r"pygeofilter\.parsers\.(?:cql2_text|ecql|cql)(?:\.|$)"
+)
+
+
+@pytest.mark.architecture
+def test_only_cql2_text_imports_a_pygeofilter_text_parser() -> None:
+    """CQL text is parsed through ``app.standards.ogc.cql2_text``.
+
+    The installed parsers read AND and OR at one precedence, so a direct import
+    returns the wrong rows with no error.
+    """
+    offenders = []
+    for path in sorted((BACKEND_ROOT / "app").rglob("*.py")):
+        rel = path.relative_to(BACKEND_ROOT).as_posix()
+        if rel == "app/standards/ogc/cql2_text.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                names = [f"{node.module}.{alias.name}" for alias in node.names]
+            else:
+                continue
+            if any(_CQL_TEXT_PARSER_RE.match(name) for name in names):
+                offenders.append(f"{rel}:{node.lineno}")
+
+    assert not offenders, (
+        "Parse CQL text with app.standards.ogc.cql2_text.parse instead of a "
+        f"pygeofilter parser: {offenders}"
+    )
 
 
 # Fixture-redirected helpers must be read from the patched module at call time;
