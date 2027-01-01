@@ -7,6 +7,10 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Fixed
+
+- Importing or migrating an ArcGIS web map now keeps the opacity set on each layer. It used to be multiplied by the service's transparency, so some layers came out too faint.
+
 ## [1.38.0] - 2027-01-01
 
 The catalog's **Needs attention** filter shows missing sources and failed

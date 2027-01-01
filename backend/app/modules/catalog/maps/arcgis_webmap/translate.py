@@ -312,8 +312,9 @@ def _layer_input(
     visible = layer.get("visibility") is not False
     opacity = _unit(layer.get("opacity"))
     transparency = num(drawing.get("transparency"))
-    if transparency:
-        opacity *= 1 - min(100.0, max(0.0, transparency)) / 100
+    # ArcGIS uses the drawing transparency only when the layer sets no opacity.
+    if transparency and num(layer.get("opacity")) is None:
+        opacity = 1 - min(100.0, max(0.0, transparency)) / 100
     _layer_extras(layer, path, loss)
     if group is not None:
         style_config = dict(style_config or {})
