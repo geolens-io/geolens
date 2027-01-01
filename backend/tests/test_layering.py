@@ -1402,7 +1402,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/db/tenant_adoption.py": 1233,
     # CQL2 parsing, its depth limit, feature-filter validation, record-filter literal
     # handling and the requester's spatial extent share one pygeofilter AST.
-    "backend/app/standards/ogc/filtering.py": 1443,
+    "backend/app/standards/ogc/filtering.py": 1505,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
     "backend/app/modules/auth/router.py": 1589,

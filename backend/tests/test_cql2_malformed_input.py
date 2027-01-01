@@ -2,12 +2,15 @@
 
 import json
 import random
+import signal
+import time
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.exc import InternalError
 
 from app.modules.catalog.datasets.domain.models import Dataset
+from app.standards.ogc.filtering import MAX_FILTER_DEPTH, MAX_GEOMETRY_TESTS
 
 from tests.test_ogc_features_filter import (  # noqa: F401  (pytest fixture)
     _items_url,
@@ -207,8 +210,9 @@ _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
 @pytest.mark.parametrize(
     ("lang", "expr", "fragment"),
     [
-        ("cql2-text", "ENVELOPE(1 2 3 4) - srid = 1", "not evaluable"),
-        ("cql2-text", "SRID=4326;POINT(1 2) LIKE title", "not evaluable"),
+        ("cql2-text", "ENVELOPE(1 2 3 4) - srid = 1", "arithmetic takes numbers"),
+        ("cql2-text", "'a' * 2 = 'aa'", "arithmetic takes numbers"),
+        ("cql2-text", "SRID=4326;POINT(1 2) LIKE title", "must be a string"),
         ("cql2-text", "title * 2 = 1", "not evaluable"),
         ("cql2-text", "srid = title", "not evaluable"),
         ("cql2-text", "srid = 99999999999", "not evaluable"),
@@ -219,6 +223,36 @@ _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
             + _BAD_POLYGON
             + "]}",
             "Invalid spatial filter geometry",
+        ),
+        (
+            "cql2-json",
+            '{"op":"=","args":[{"op":"=","args":[{"property":"srid"},1]},1]}',
+            "can't be used as a value",
+        ),
+        (
+            "cql2-json",
+            '{"op":"between","args":[{"op":"between","args":[{"property":"srid"},1,2]},1,2]}',
+            "can't be used as a value",
+        ),
+        (
+            "cql2-json",
+            '{"op":"=","args":[{"op":"*","args":[{"interval":["..","P1D"]},2]},1]}',
+            "arithmetic takes numbers",
+        ),
+        (
+            "cql2-json",
+            '{"op":"t_during","args":[{"property":"updated"},{"interval":"2020-01-01"}]}',
+            "an interval takes two ends",
+        ),
+        (
+            "cql2-json",
+            '{"op":"t_after","args":[{"property":"updated"},{"timestamp":"2 days ago"}]}',
+            "Invalid isoformat string",
+        ),
+        (
+            "cql2-text",
+            " OR ".join(["geometry IS NULL"] * (MAX_GEOMETRY_TESTS + 1)),
+            "at most 20 times",
         ),
     ],
 )
@@ -231,6 +265,77 @@ async def test_a_filter_the_database_would_refuse_is_a_400(
 
     assert resp.status_code == 400, resp.text
     assert fragment in resp.json()["detail"]
+
+
+def _at_the_limits() -> dict[str, tuple[str, str]]:
+    """Filters that fill the nesting and length limits in different ways."""
+    srid, updated = {"property": "srid"}, {"property": "updated"}
+    year = {"interval": ["2020-01-01", "2021-01-01"]}
+
+    def nested(wrap, expr) -> tuple[str, str]:
+        for _ in range(MAX_FILTER_DEPTH - 1):
+            expr = wrap(expr)
+        return "cql2-json", json.dumps(expr, separators=(",", ":"))
+
+    def stamped(value: str) -> tuple[str, str]:
+        expr = {"op": "=", "args": [updated, {"timestamp": value}]}
+        return "cql2-json", json.dumps(expr)
+
+    return {
+        "between": nested(lambda e: {"op": "between", "args": [e, srid, srid]}, srid),
+        "during": nested(lambda e: {"op": "t_during", "args": [e, year]}, updated),
+        "timestamp": stamped("1 " * 4_900),
+        "fraction": stamped("2020-01-01T00:00:00." + "1" * 9_000),
+        "interval": (
+            "cql2-json",
+            json.dumps(
+                {"op": "t_during", "args": [updated, {"interval": "1" * 9_000}]}
+            ),
+        ),
+        "geometry": ("cql2-text", " OR ".join(["geometry IS NULL"] * 490)),
+        "text_timestamps": (
+            "cql2-text",
+            " OR ".join(["updated = TIMESTAMP('2020-01-01T00:00:00Z')"] * 200),
+        ),
+    }
+
+
+_BUDGET_S = 3
+
+
+@pytest.fixture
+def cpu_budget():
+    """Interrupt the test past ``_BUDGET_S`` of processor time.
+
+    Without it an unbounded filter would hang the run. Processor time, so a busy
+    machine doesn't count; an answer takes under 0.1 s.
+    """
+
+    def expire(*_):
+        raise TimeoutError("the filter used up its processor time")
+
+    previous = signal.signal(signal.SIGVTALRM, expire)
+    signal.setitimer(signal.ITIMER_VIRTUAL, _BUDGET_S)
+    yield
+    signal.setitimer(signal.ITIMER_VIRTUAL, 0)
+    signal.signal(signal.SIGVTALRM, previous)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", _at_the_limits())
+async def test_a_filter_at_the_limits_is_answered_promptly(
+    client: AsyncClient,
+    filter_dataset: Dataset,  # noqa: F811
+    cpu_budget,
+    name: str,
+):
+    lang, expr = _at_the_limits()[name]
+    # A handler may turn the interrupt into an ordinary response.
+    started = time.process_time()
+    for url in _routes(filter_dataset).values():
+        resp = await client.get(url, params={"filter-lang": lang, "filter": expr})
+        assert resp.status_code in (200, 400), resp.text[:200]
+    assert time.process_time() - started < _BUDGET_S
 
 
 @pytest.mark.anyio
@@ -308,6 +413,16 @@ async def test_an_internal_database_error_blames_only_a_spatial_filter(
         '{"op":"in","args":[{"property":"title"},["a","b"]]}',
         '{"op":">=","args":[{"property":"updated"},{"timestamp":"2020-01-01T00:00:00Z"}]}',
         '{"op":"=","args":[{"property":"srid"},4326]}',
+        '{"op":"isNull","args":[{"op":"=","args":[{"property":"srid"},1]}]}',
+        json.dumps(
+            {
+                "op": "or",
+                "args": [{"op": "isNull", "args": [{"property": "geometry"}]}]
+                * MAX_GEOMETRY_TESTS,
+            }
+        ),
+        '{"op":"=","args":[{"property":"updated"},{"timestamp":"2020-01-01 00:00:00"}]}',
+        '{"op":"=","args":[{"property":"updated"},{"timestamp":"2020-01-01T00:00:00.5+02:00"}]}',
     ],
 )
 async def test_a_literal_of_the_right_type_is_still_accepted(

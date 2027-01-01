@@ -8,8 +8,9 @@ https://github.com/geopython/pygeofilter, which no release includes yet.
 Only the rules those changes touch are carried here. They override the rules of
 the same name in the installed grammar, so everything else still comes from the
 installed package. ``test_cql2_text_grammar.py`` fails once the installed
-package parses these filters by itself; this module can then be deleted. Only
-``neg`` would be lost, which lets a minus sign stand before a property.
+package parses these filters by itself; this module can then be deleted. Two
+methods would be lost: ``neg`` lets a minus sign stand before a property, and
+``DATETIME`` reads a timestamp without a natural-language date library.
 
 The grammar rules and ``SINGLE_QUOTED`` are adapted from pygeofilter:
 
@@ -36,6 +37,7 @@ The grammar rules and ``SINGLE_QUOTED`` are adapted from pygeofilter:
 
 import functools
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +73,9 @@ def _parser() -> Any:
     class Transformer(installed.CQLTransformer):
         def SINGLE_QUOTED(self, token: str) -> str:
             return re.sub(r"''|\\(.)", _unescape, token[1:-1], flags=re.DOTALL)
+
+        def DATETIME(self, token: str) -> datetime:
+            return datetime.fromisoformat(token)
 
         @v_args(inline=True)
         def neg(self, value: Any) -> Any:
