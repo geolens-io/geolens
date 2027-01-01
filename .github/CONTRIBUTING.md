@@ -10,7 +10,7 @@ Keep README images under `.github/assets/`, release notes in `CHANGELOG.md`, sup
 
 ## Development Setup
 
-The stack runs in Docker. Install Git, Make, Bash and Docker with Compose v2. The local verification commands also need Python 3.9 or newer. For browser tests install Node.js 22 with npm on the host. Host backend tests use uv.
+The stack runs in Docker. Install Git, Make, Bash and Docker with Compose v2. The local verification commands also need Python 3.9 or newer. For browser tests install Node.js 22 with npm on the host. Install uv for host backend tests and the pre-commit hooks.
 
 ### 1. Fork and clone
 

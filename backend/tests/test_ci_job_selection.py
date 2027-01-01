@@ -120,11 +120,16 @@ class _Expr:
     def _call(self, name: str, args: list[Any]) -> Any:
         if name == "always":
             return True
+        if name == "cancelled":
+            return self.ctx["cancelled"]
         if name == "contains":
             return args[1] in args[0]
         raise AssertionError(f"unsupported function {name}()")
 
     def _lookup(self, path: str) -> Any:
+        m = re.fullmatch(r"steps\.([a-z0-9_-]+)\.outcome", path)
+        if m:
+            return self.ctx["steps"][m.group(1)]
         if path == "github.event_name":
             return self.ctx["event"]
         if path == "needs.*.result":
@@ -364,6 +369,30 @@ def test_queue_lookup_leaves_the_full_matrix_on_when_it_finds_nothing(
 
 def test_docs_pr_still_checks_dependencies():
     assert _select("pull_request", ["docs/adr/example.md"]) == _PR
+
+
+@pytest.mark.parametrize(
+    ("outcome", "cancelled", "expected"),
+    [
+        ("success", False, True),
+        ("failure", False, True),
+        ("skipped", False, False),
+        ("success", True, False),
+        ("failure", True, False),
+    ],
+)
+def test_nightly_builder_runs_after_an_attempt_unless_cancelled(
+    outcome, cancelled, expected
+):
+    steps = _workflow()["jobs"]["e2e-test"]["steps"]
+    default = next(s for s in steps if s.get("name") == "Run E2E tests")
+    builder = next(
+        s for s in steps if "playwright.builder-hardening.config.ts" in s.get("run", "")
+    )
+    assert steps.index(default) < steps.index(builder)
+    condition = builder["if"].strip().removeprefix("${{").removesuffix("}}")
+    ctx = {"steps": {default["id"]: outcome}, "cancelled": cancelled}
+    assert _Expr(condition, ctx).evaluate() is expected
 
 
 def test_audit_schedule_is_independent_of_ci():

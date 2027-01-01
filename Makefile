@@ -366,8 +366,8 @@ backend-gates: env-test ## Run the structural backend checks (no database needed
 		tests/test_optional_auth_failure_mode_1518.py tests/test_codeql_qtable_suppressions.py \
 		tests/test_credential_secret_registration_1857.py tests/test_sql_text_identifiers.py \
 		tests/test_audit_action_registry.py
-	python3 backend/tests/finding_markers.py
-	python3 backend/tests/wait_reasons.py
+	uv run --project backend --no-sync python backend/tests/finding_markers.py
+	uv run --project backend --no-sync python backend/tests/wait_reasons.py
 
 # Invariant: log_action() is called only by DefaultAuditSink.emit(); every
 # emit site routes through audit_emit(session, AuditEvent(...)).

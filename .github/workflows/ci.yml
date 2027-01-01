@@ -2627,10 +2627,9 @@ jobs:
       && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-26.04
     needs: [backend-lint, backend-test, frontend-lint, frontend-test, security-scan]
-    # A clean run takes about 25 minutes. Playwright's CI globalTimeout stops
-    # the main suite at 30, so failing specs that each burn their retries
-    # still reach the failure summary below. The cap also covers a slow setup:
-    # the browser install alone may take 13 minutes.
+    # Playwright caps the main suite at 30 minutes and both builder themes
+    # together at four. Leave room for setup, the failure summary and uploads.
+    # The browser install alone may take 13 minutes.
     timeout-minutes: 50
     # Failing spec names travel to nightly-e2e-report as a job
     # output (readable from `needs` even when this job fails), so the
@@ -2644,44 +2643,42 @@ jobs:
 
       - uses: ./.github/actions/setup-browser
 
-      # The accessibility job runs these two specs in the same nightly, and
-      # its result reaches the same report.
+      # Accessibility and builder hardening have dedicated Chromium runs.
       - name: Run E2E tests
-        run: npx playwright test '^(?!.*/(accessibility|keyboard-nav)\.spec\.ts)'
+        id: default-suite
+        run: npx playwright test '^(?!.*/(accessibility|keyboard-nav|builder-hardening)\.spec\.ts)'
 
-      # The default config does not cover the builder-hardening suite, so
-      # it needs its own step. Chromium projects only: the runner
-      # installs chromium alone, and the firefox/webkit projects are a local
-      # reviewer concern. --reporter=line keeps it from clobbering the main
-      # suite's playwright-report/ artifact.
-      #
-      # Both chromium projects (light and dark) run in one invocation; still no
-      # firefox/webkit install needed since both are chromium under the
-      # hood, just a different colorScheme.
+      # Give both themes a run after a default-suite failure. A separate
+      # output directory keeps Playwright from deleting the first run's traces.
       - name: Run builder-hardening E2E suite (chromium, light + dark)
-        run: npx playwright test -c playwright.builder-hardening.config.ts --project=chromium-hardening --project=chromium-hardening-dark --reporter=line
+        if: >-
+          ${{ !cancelled() && (steps.default-suite.outcome == 'success' ||
+          steps.default-suite.outcome == 'failure') }}
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_FILE: playwright-hardening-summary.json
+        run: >-
+          npx playwright test -c playwright.builder-hardening.config.ts
+          --project=chromium-hardening --project=chromium-hardening-dark
+          --reporter=line,json --output=test-results/builder-hardening
+          --global-timeout=240000
 
-      # Extract the failing spec names from the json reporter
-      # output (playwright.config.ts) so the nightly report can say WHICH
-      # specs are red and how many attempts each burned, instead of a bare
-      # "e2e-test: failure".
-      # Runs on failure too (the interesting case); a missing summary file
-      # (e.g. npm ci died before Playwright ran) yields an empty output.
-      # The builder-hardening suite uses --reporter=line and is not itemized.
       - name: Summarize failing specs
         id: failed-specs
         if: ${{ !cancelled() }}
         run: |
           {
             echo "list<<PW_SPECS_EOF"
-            if [ -f playwright-summary.json ]; then
+            for report in playwright-summary.json playwright-hardening-summary.json; do
+              [ -f "$report" ] || continue
               jq -r '
-                [.. | objects | .specs? // empty | .[]
-                 | select(.ok == false)
-                 | "- `\(.file):\(.line)` \(.title) (attempts: \([.tests[].results[]] | length))"]
-                | unique | .[]
-              ' playwright-summary.json || true
-            fi
+                [(select(.errors | length > 0)
+                  | "- Suite error in `\(input_filename)`. See the run log."),
+                 (.. | objects | .specs? // empty | .[] as $spec
+                  | $spec.tests[] | select(.status == "unexpected")
+                  | "- `\($spec.file):\($spec.line)` [\(.projectName)] \($spec.title) (attempts: \(.results | length))")]
+                | unique[]
+              ' "$report" || echo "::warning::Could not read $report" >&2
+            done
             echo "PW_SPECS_EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -2886,8 +2883,8 @@ jobs:
 
   # ---- E2E / A11Y trigger matrix ----
   # nightly cron ("0 7 * * *") + workflow_dispatch → e2e-test (npx playwright test without the
-  #                                                  accessibility job's specs, then the
-  #                                                  builder-hardening chromium suite)
+  #                                                  dedicated specs, then both Chromium
+  #                                                  themes for builder hardening)
   # release tag push (v*)                         → prod-smoke.yml (e2e:smoke:audit against
   #                                                  published images), gates release.yml via
   #                                                  workflow_run on "Prod Compose Smoke"
@@ -3091,11 +3088,12 @@ jobs:
             echo "\`skipped\` means an upstream lint/test job failed on the scheduled run, so the browser suites never started."
             if [ -n "$FAILED_SPECS" ]; then
               echo ""
-              echo "Failing specs (default suite; attempts counts retries — 3/3 red is deterministic rot, not a flake):"
+              echo "Browser test and suite failures (attempts include retries)"
               echo ""
               echo "$FAILED_SPECS"
+            elif [ "$E2E_RESULT" != success ] && [ "$E2E_RESULT" != skipped ]; then
               echo ""
-              echo "The builder-hardening suite runs with \`--reporter=line\` and is not itemized here — check the run log if \`e2e-test\` is red with no specs listed."
+              echo "No browser report was found for \`e2e-test\`, or it listed no failed tests. Read the run log."
             fi
           } > /tmp/nightly-body.md
 

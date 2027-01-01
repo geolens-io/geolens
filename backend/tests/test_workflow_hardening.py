@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -215,6 +216,148 @@ def _require_jq():
         if os.environ.get("CI"):
             raise RuntimeError("jq missing on a CI runner")
         pytest.skip("jq is not installed")
+
+
+@pytest.mark.parametrize(
+    ("hook_id", "detector"),
+    [
+        ("no-unscoped-finding-markers", "finding_markers.py"),
+        ("test-wait-reasons", "wait_reasons.py"),
+    ],
+)
+def test_source_scan_hooks_select_the_backend_python(hook_id, detector):
+    config = _load(REPO_ROOT / ".pre-commit-config.yaml")
+    hook = next(
+        hook
+        for repo in config["repos"]
+        if repo["repo"] == "local"
+        for hook in repo["hooks"]
+        if hook["id"] == hook_id
+    )
+    argv = shlex.split(hook["entry"])
+    assert argv[:2] == ["uv", "run"]
+    assert argv[argv.index("--project") + 1] == "backend"
+    assert "--no-sync" in argv
+    assert argv[-2:] == ["python", f"backend/tests/{detector}"]
+
+
+def test_nightly_hardening_specs_run_only_in_the_dedicated_projects(tmp_path):
+    default = _named_step("ci.yml", "e2e-test", "Run E2E tests")
+    dedicated = _named_step(
+        "ci.yml", "e2e-test", "Run builder-hardening E2E suite (chromium, light + dark)"
+    )
+    stub = {"npx": 'printf "%s\\n" "$@"'}
+    main = _run_step(default, tmp_path, stub)
+    assert main.returncode == 0, main.stderr
+    pattern = re.compile(main.stdout.splitlines()[2])
+    cases = (
+        "builder-unified-stack",
+        "accessibility",
+        "accessibility-locale",
+        "keyboard-nav",
+        "builder-hardening",
+    )
+    selected = [name for name in cases if pattern.search(f"/e2e/{name}.spec.ts")]
+    assert selected == ["builder-unified-stack", "accessibility-locale"]
+
+    hardening = _run_step(dedicated, tmp_path, stub)
+    assert hardening.returncode == 0, hardening.stderr
+    assert re.search(r"^--output=test-results/.+", hardening.stdout, re.MULTILINE)
+    assert "--reporter=line,json" in hardening.stdout.splitlines()
+    timeout = re.search(r"^--global-timeout=(\d+)$", hardening.stdout, re.MULTILINE)
+    assert timeout and 0 < int(timeout[1]) <= 4 * 60_000
+    assert set(re.findall(r"--project=(.*)", hardening.stdout)) == {
+        "chromium-hardening",
+        "chromium-hardening-dark",
+    }
+
+
+def test_nightly_failure_report_names_the_failed_browser_project(tmp_path):
+    _require_jq()
+
+    def report(file, tests):
+        spec = {
+            "file": file,
+            "line": 17,
+            "title": "reload",
+            "ok": False,
+            "tests": [
+                {"projectName": project, "status": status, "results": [{}] * attempts}
+                for project, status, attempts in tests
+            ],
+        }
+        return json.dumps({"suites": [{"suites": [{"specs": [spec]}]}]})
+
+    (tmp_path / "playwright-summary.json").write_text(
+        report("builder.spec.ts", [("chromium", "unexpected", 3)])
+    )
+    dedicated = _named_step(
+        "ci.yml", "e2e-test", "Run builder-hardening E2E suite (chromium, light + dark)"
+    )
+    (tmp_path / dedicated["env"]["PLAYWRIGHT_JSON_OUTPUT_FILE"]).write_text(
+        report(
+            "builder-hardening.spec.ts",
+            [
+                ("chromium-hardening", "expected", 1),
+                ("chromium-hardening-dark", "unexpected", 1),
+            ],
+        )
+    )
+    step = _named_step("ci.yml", "e2e-test", "Summarize failing specs")
+    output = tmp_path / "output"
+    result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
+    assert result.returncode == 0, result.stderr
+    text = output.read_text()
+    assert "builder.spec.ts:17" in text and "attempts: 3" in text
+    assert "builder-hardening.spec.ts:17" in text and "attempts: 1" in text
+    assert "chromium-hardening-dark" in text and text.count("reload") == 2
+
+    (tmp_path / "playwright-summary.json").unlink()
+    output.unlink()
+    result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
+    assert result.returncode == 0, result.stderr
+    assert "chromium-hardening-dark" in output.read_text()
+
+
+def test_nightly_reports_suite_timeouts_without_publishing_error_details(tmp_path):
+    _require_jq()
+    report = tmp_path / "playwright-hardening-summary.json"
+    report.write_text(
+        json.dumps({"suites": [], "errors": [{"message": "Timed out in local setup"}]})
+    )
+    step = _named_step("ci.yml", "e2e-test", "Summarize failing specs")
+    output = tmp_path / "output"
+    result = _run_step(step, tmp_path, {}, GITHUB_OUTPUT=str(output))
+    assert result.returncode == 0, result.stderr
+    text = output.read_text()
+    assert report.name in text and "suite error" in text.lower()
+    assert "local setup" not in text
+
+
+@pytest.mark.parametrize(
+    ("outcome", "specs", "explained"),
+    [
+        ("failure", "", True),
+        ("cancelled", "", True),
+        ("failure", "- `builder.spec.ts:17`", False),
+        ("success", "", False),
+        ("skipped", "", False),
+    ],
+)
+def test_nightly_issue_points_to_the_log_when_no_spec_is_listed(
+    tmp_path, outcome, specs, explained
+):
+    step = _named_step(
+        "ci.yml", "nightly-e2e-report", "Open or refresh the tracking issue"
+    )
+    step = {**step, "run": step["run"].replace("/tmp/", f"{tmp_path}/")}
+    # No open issue, so the step creates one from its body file.
+    gh = f'if [ "$1 $2" = "issue create" ]; then cp "$8" "{tmp_path}/issue"; fi'
+    result = _run_step(
+        step, tmp_path, {"gh": gh}, E2E_RESULT=outcome, FAILED_SPECS=specs
+    )
+    assert result.returncode == 0, result.stderr
+    assert ("Read the run log." in (tmp_path / "issue").read_text()) is explained
 
 
 def _attach(tmp_path: Path, verify_body: str, **env: str):
