@@ -30,6 +30,8 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- CQL2 text filters that mix `AND` and `OR` could return wrong rows with no error, in feature collections and catalog search. `a OR b AND c` was read as `(a OR b) AND c`; `AND` now binds tighter than `OR`, as the standard says. Check any script, link or QGIS project that sends a text filter with an `OR` before an `AND` and no parentheses, because it can now return different rows. Filters with parentheses around each group, CQL2 JSON filters, maps and dashboards are unchanged. Text filters also accept `NOT (a OR b)` and a quote inside a string, written `''` or `\'`, so a string can no longer end in a single backslash; use CQL2 JSON for that value.
+
 - The TypeScript SDK (`@geolens/sdk`) no longer depends on the deprecated
   `@hey-api/client-fetch` package, which pulled the code generator and
   TypeScript into every install. The SDK's exports, types and compiled code

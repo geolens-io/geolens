@@ -25,6 +25,8 @@ from pydantic import BaseModel, Field
 
 from app.core.db.pg_ranges import check_pg_value_range
 from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.standards.ogc.cql2_text import STRING_LITERAL
+from app.standards.ogc.cql2_text import parse as parse_cql2_text
 from app.standards.ogc.utils import build_url
 from app.modules.catalog.search.schemas import OGCRecordResponse
 
@@ -144,10 +146,8 @@ def parse_cql2_filter(filter_expr: str, filter_lang: str) -> Any:
     )
 
     if filter_lang == "cql2-text":
-        from pygeofilter.parsers.cql2_text import parse
-
         try:
-            return parse(filter_expr)
+            return parse_cql2_text(filter_expr)
         except (
             UnexpectedToken,
             UnexpectedCharacters,
@@ -1125,7 +1125,8 @@ def _quote_single_char_attributes(expr: str) -> str:
     protected by the lookarounds). Already-quoted or dotted names are
     left alone.
     """
-    parts = re.split(r"('[^']*')", expr)
+    # The second branch takes an unterminated string whole, so the scan stays linear.
+    parts = re.split(rf"({STRING_LITERAL}|'[\s\S]*)", expr)
     for i in range(0, len(parts), 2):
         parts[i] = re.sub(r'(?<![\w".])([A-Za-z])(?![\w".(])', r'"\1"', parts[i])
     return "".join(parts)
