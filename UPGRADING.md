@@ -424,6 +424,10 @@ up to the value of `DB_STATEMENT_TIMEOUT_SECONDS`. If you raised
 `DB_ANONYMOUS_READ_TIMEOUT_SECONDS` above 60, raise this setting too, because the
 shorter one applies.
 
+If you turned `DB_STATEMENT_TIMEOUT_SECONDS` off and rely on a limit set on the
+database role, set `DB_READ_TIMEOUT_SECONDS=0` too, because the read limit
+replaces the role's.
+
 Listing a column's values and computing its statistics both read the whole table,
 so either can time out on a very large one. Categorical styling needs the values,
 and graduated styling needs the statistics.
