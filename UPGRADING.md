@@ -382,6 +382,10 @@ Before every attempt,
 [check the inactive profile](RUNBOOK.md#back-up-an-external-database)
 with the same Compose files and shell the helper will use.
 
+If `docker compose config --services` lists `db`, the helper still updates
+it. If your override removes `db` or puts it in an inactive profile, the
+helper leaves it alone. You still need your own backup.
+
 The API also migrates `DATABASE_URL_OVERRIDE` on startup unless
 `GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set.
 When both run migrations, the helper refuses different database names.
