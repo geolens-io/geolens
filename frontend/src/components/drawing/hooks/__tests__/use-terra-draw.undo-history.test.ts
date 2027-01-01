@@ -2,10 +2,20 @@
 // on the feature-edit (drag) path. These tests mock the `terra-draw` and
 // `terra-draw-maplibre-gl-adapter` packages so the hook's `change`/`finish`
 // handlers can be driven directly, without a real WebGL map.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, onTestFinished } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import { useTerraDraw } from '@/components/drawing/hooks/use-terra-draw';
+import { useFeatureEditing } from '@/components/dataset/hooks/use-feature-editing';
+import { ApiError } from '@/api/client';
+import { useDrawingStore } from '@/stores/drawing-store';
+
+const update = vi.fn();
+vi.mock('@/hooks/use-features', () => ({
+  useCreateFeature: vi.fn(),
+  useUpdateFeature: () => ({ mutateAsync: update }),
+  useDeleteFeature: vi.fn(),
+}));
 
 type Listener = (...args: unknown[]) => void;
 
@@ -77,8 +87,12 @@ vi.mock('terra-draw-maplibre-gl-adapter', () => ({
   TerraDrawMapLibreGLAdapter: vi.fn(),
 }));
 
-function fakeMap(container = document.createElement('div')): MaplibreMap {
+function fakeMap(canvas = document.createElement('canvas')): MaplibreMap {
+  canvas.setPointerCapture = vi.fn();
+  const container = document.createElement('div');
+  container.append(canvas);
   return {
+    getCanvas: () => canvas,
     getCanvasContainer: () => container,
     getStyle: () => ({ layers: [], sources: {} }),
     removeLayer: vi.fn(),
@@ -88,6 +102,346 @@ function fakeMap(container = document.createElement('div')): MaplibreMap {
 
 afterEach(() => {
   lastInstance = null;
+});
+
+describe('a save that finishes during later edits', () => {
+  const initial = useDrawingStore.getState();
+
+  afterEach(() => {
+    useDrawingStore.setState(initial, true);
+  });
+
+  function startSave(failure?: Error) {
+    useDrawingStore.getState().setDrawing('ds-1', 'parcels', 'Point');
+    useDrawingStore.setState({
+      selectedFeature: { gid: 7, tdId: 'feat-1', properties: {}, featureVersion: 'original' },
+    });
+    const canvas = document.createElement('canvas');
+    const map = fakeMap(canvas);
+    const finish = vi.fn();
+    const baseline = vi.fn();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), finish, baseline));
+    const { result: editing } = renderHook(() => useFeatureEditing({
+      ...result.current,
+      mapRef: { current: null },
+      datasetId: 'ds-1',
+      tableName: 'parcels',
+      tileConfig: null,
+      tileToken: null,
+    }));
+    finish.mockImplementation(editing.current.handleEditFinish);
+    baseline.mockImplementation(editing.current.handleHistoryBaseline);
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+    act(() => td.edit(1));
+
+    let settle!: () => void;
+    update.mockReturnValueOnce(new Promise((resolve, reject) => {
+      settle = () => failure ? reject(failure) : resolve({ feature_version: 'next' });
+    }));
+    let saving!: Promise<void>;
+    act(() => { saving = editing.current.handleSaveEdit(); });
+    const complete = async () => {
+      await act(async () => {
+        settle();
+        await saving;
+      });
+    };
+    return { canvas, td, result, editing, complete, finish };
+  }
+
+  it.each([
+    { x: 1, saved: true },
+    { x: 2, saved: true },
+    { x: 2, saved: false },
+  ])('keeps a drag in progress at x=$x and undoes only unsaved changes (saved=$saved)', async ({ x, saved }) => {
+    const { result, td, complete } = startSave(saved ? undefined : new Error('offline'));
+    act(() => {
+      for (const position of [4, x]) {
+        td.getSnapshot.mockReturnValue(pointAt(position));
+        td.getSnapshotFeature.mockReturnValue(pointAt(position)[0] as GeoJSON.Feature);
+        td.emit('change');
+      }
+    });
+    await complete();
+    expect(td.removeFeatures).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().selectedFeature?.featureVersion).toBe(saved ? 'next' : 'original');
+    expect(useDrawingStore.getState().isEditDirty).toBe(x !== 1);
+    expect(result.current.canUndo).toBe(x !== 1);
+
+    act(() => td.edit(3));
+    expect(useDrawingStore.getState().isEditDirty).toBe(true);
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    expect(useDrawingStore.getState().isEditDirty).toBe(!saved);
+    if (!saved) {
+      act(() => result.current.undo());
+      expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
+      expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    }
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it.each([0, 9])('keeps a press after %i pixels of movement before Terra Draw changes the shape', async (pixels) => {
+    const { canvas, result, td, complete } = startSave();
+    const pointer = { isPrimary: true, pointerId: 7 };
+    canvas.dispatchEvent(new PointerEvent('pointerdown', pointer));
+    if (pixels) canvas.dispatchEvent(new PointerEvent('pointermove', { ...pointer, clientX: pixels }));
+    window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 8 }));
+    await complete();
+
+    expect(td.removeFeatures).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().selectedFeature?.featureVersion).toBe('next');
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    expect(result.current.canUndo).toBe(false);
+    act(() => td.edit(3));
+    window.dispatchEvent(new PointerEvent('pointerup', pointer));
+    expect(useDrawingStore.getState().isEditDirty).toBe(true);
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    expect(result.current.canUndo).toBe(false);
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
+  });
+
+  function pressPoint(failure?: Error) {
+    const save = startSave(failure);
+    const { canvas, td, finish } = save;
+    finish.mockClear();
+    const container = canvas.parentElement!;
+    document.body.append(container);
+    onTestFinished(() => container.remove());
+    const pointer = { isPrimary: true, pointerId: 7, pointerType: 'touch' };
+    // jsdom doesn't route pointer events to the element holding capture.
+    let captured: number | undefined;
+    canvas.setPointerCapture = (id) => { captured = id; };
+    const outsideTarget = () => captured === pointer.pointerId ? canvas : window;
+
+    // The adapter keeps a press active until the canvas receives pointerup.
+    const click = vi.fn();
+    let pressed = false;
+    let moved = false;
+    let canPan = true;
+    canvas.addEventListener('pointerdown', () => {
+      pressed = true;
+      moved = false;
+    });
+    canvas.addEventListener('pointermove', ({ clientX }) => {
+      if (!pressed) return;
+      moved = true;
+      canPan = false;
+      td.getSnapshot.mockReturnValue(pointAt(clientX));
+      td.getSnapshotFeature.mockReturnValue(pointAt(clientX)[0] as GeoJSON.Feature);
+      td.emit('change');
+    });
+    canvas.addEventListener('pointerup', ({ button, isPrimary }) => {
+      if (!isPrimary) return;
+      if (pressed && moved) td.emit('finish', 'feat-1', { action: 'dragFeature', mode: 'select' });
+      else if (button === 0 || button === 2) click();
+      pressed = false;
+      canPan = true;
+    });
+    const move = (clientX: number, buttons = 1, target: EventTarget = canvas) => act(() => {
+      target.dispatchEvent(new PointerEvent('pointermove', { ...pointer, clientX, buttons }));
+    });
+
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+    return { ...save, move, outsideTarget, pointer, click, canPan: () => canPan };
+  }
+
+  it('closes a replaced selection when no edit followed Save', async () => {
+    const { td, complete } = startSave(new ApiError('Replaced', 409, { code: 'dataset_replaced' }));
+    await complete();
+    expect(td.removeFeatures).toHaveBeenCalledWith(['feat-1']);
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+  });
+
+  it.each(['before movement', 'at the submitted position', 'after release'])(
+    'keeps later edits when the table is replaced %s',
+    async (timing) => {
+      const replaced = new ApiError('Replaced', 409, { code: 'dataset_replaced' });
+      const { canvas, td, result, editing, complete, move, pointer } = pressPoint(replaced);
+      const release = () => act(() => { canvas.dispatchEvent(new PointerEvent('pointerup', pointer)); });
+      if (timing === 'after release') {
+        move(3);
+        release();
+      } else if (timing === 'at the submitted position') {
+        move(4);
+        move(1);
+      }
+      await complete();
+      expect(td.removeFeatures).not.toHaveBeenCalled();
+      expect(useDrawingStore.getState().selectedFeature?.conflicted).toBe(true);
+      if (timing !== 'after release') {
+        move(3);
+        release();
+      }
+      expect(result.current.getSnapshotFeature('feat-1')).toEqual(pointAt(3)[0]);
+      expect(useDrawingStore.getState().isEditDirty).toBe(true);
+      update.mockClear();
+      await act(async () => { await editing.current.handleSaveEdit(); });
+      expect(update).not.toHaveBeenCalled();
+
+      act(() => result.current.undo());
+      expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+      expect(useDrawingStore.getState().isEditDirty).toBe(true);
+      act(() => result.current.undo());
+      expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(0));
+      expect(useDrawingStore.getState().isEditDirty).toBe(false);
+      expect(useDrawingStore.getState().selectedFeature?.conflicted).toBe(true);
+      act(() => editing.current.performDeselect());
+      expect(td.removeFeatures).toHaveBeenCalledWith(['feat-1']);
+      expect(useDrawingStore.getState().selectedFeature).toBeNull();
+    },
+  );
+
+  it.each([
+    { event: 'pointerup', timing: 'before movement' },
+    { event: 'pointerup', timing: 'at the saved position' },
+    { event: 'pointerup', timing: 'after release' },
+    { event: 'pointercancel', timing: 'before movement' },
+    { event: 'pointercancel', timing: 'at the saved position' },
+    { event: 'blur', timing: 'before movement' },
+  ])(
+    'ends a drag on $event when a save settles $timing',
+    async ({ event, timing }) => {
+      const { result, td, complete, finish, click, move, outsideTarget, pointer } = pressPoint();
+      if (timing === 'before movement') await complete();
+      move(4);
+      move(1);
+      if (timing === 'at the saved position') await complete();
+      move(3, 1, outsideTarget());
+      act(() => {
+        if (event === 'blur') window.dispatchEvent(new Event('blur'));
+        else outsideTarget().dispatchEvent(new PointerEvent(event, pointer));
+      });
+      move(9, 0);
+      expect(result.current.getSnapshotFeature('feat-1')).toEqual(pointAt(3)[0]);
+      expect(finish).toHaveBeenCalledExactlyOnceWith('feat-1', pointAt(3)[0]);
+      expect(click).not.toHaveBeenCalled();
+      if (timing === 'after release') await complete();
+      expect(useDrawingStore.getState().selectedFeature?.featureVersion).toBe('next');
+      expect(useDrawingStore.getState().isEditDirty).toBe(true);
+      act(() => result.current.undo());
+      expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+      expect(result.current.canUndo).toBe(false);
+      expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    },
+  );
+
+  it('compares an unfinished drag with the newly saved position while Undo stays available', async () => {
+    const { canvas, result, complete, move, pointer } = pressPoint();
+    await complete();
+    move(3);
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    expect(result.current.hasGeometryChanges()).toBe(true);
+    move(1);
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.hasGeometryChanges()).toBe(false);
+    act(() => { canvas.dispatchEvent(new PointerEvent('pointerup', pointer)); });
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    expect(result.current.canUndo).toBe(true);
+    expect(result.current.hasGeometryChanges()).toBe(false);
+  });
+
+  it('cancels a stationary touch without clicking or dragging on the next move', async () => {
+    const { canvas, result, complete, finish, click, move, pointer } = pressPoint();
+    await complete();
+    canvas.dispatchEvent(new PointerEvent('pointercancel', pointer));
+    move(9, 0);
+    expect(result.current.getSnapshotFeature('feat-1')).toEqual(pointAt(1)[0]);
+    expect(click).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it.each(['blur', 'switch to Point', 'replace selection'])(
+    'ignores a late release after %s and accepts the next tap',
+    async (action) => {
+      const { canvas, result, complete, click, pointer } = pressPoint();
+      await complete();
+      act(() => {
+        if (action === 'blur') window.dispatchEvent(new Event('blur'));
+        else if (action === 'switch to Point') result.current.setMode('point');
+        else result.current.selectFeature('replacement');
+      });
+      canvas.dispatchEvent(new PointerEvent('pointerup', pointer));
+      expect(click).not.toHaveBeenCalled();
+      canvas.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+      canvas.dispatchEvent(new PointerEvent('pointerup', pointer));
+      expect(click).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('accepts a reused pointer id when blur swallowed the previous release', async () => {
+    const { canvas, complete, click, pointer } = pressPoint();
+    await complete();
+    window.dispatchEvent(new Event('blur'));
+    canvas.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, buttons: 1 }));
+    canvas.dispatchEvent(new PointerEvent('pointerup', pointer));
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores pan on deselection before an interrupted touch reaches the next selection', async () => {
+    const { canvas, result, td, complete, finish, move, pointer, canPan } = pressPoint();
+    await complete();
+    move(3);
+    expect(canPan()).toBe(false);
+    act(() => {
+      result.current.removeFeatures(['feat-1']);
+      result.current.resetHistory();
+    });
+    expect(canPan()).toBe(true);
+    act(() => {
+      td.getSnapshot.mockReturnValue(pointAt(5, 'replacement'));
+      td.getSnapshotFeature.mockReturnValue(pointAt(5, 'replacement')[0] as GeoJSON.Feature);
+      result.current.selectFeature('replacement');
+      canvas.dispatchEvent(new PointerEvent('pointercancel', pointer));
+    });
+    move(9, 0);
+    expect(result.current.getSnapshotFeature('replacement')).toEqual(pointAt(5, 'replacement')[0]);
+    expect(finish).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it.each(['pointerup', 'pointercancel', 'blur'])('closes a saved selection after %s outside the canvas', async (event) => {
+    const { canvas, td, complete } = startSave();
+    const pointer = { isPrimary: true, pointerId: 7 };
+    canvas.dispatchEvent(new PointerEvent('pointerdown', pointer));
+    window.dispatchEvent(event === 'blur' ? new Event('blur') : new PointerEvent(event, pointer));
+    await complete();
+
+    expect(td.removeFeatures).toHaveBeenCalledWith(['feat-1']);
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+  });
+
+  it.each([2, 55])('preserves newer steps and stops Undo at the saved shape after %i drags', (count) => {
+    const map = fakeMap();
+    const clean = vi.fn();
+    const { result } = renderHook(() => useTerraDraw(map, vi.fn(), vi.fn(), clean));
+    const td = lastInstance!;
+    td.getSnapshot.mockReturnValue(pointAt(0));
+    act(() => result.current.selectFeature('feat-1'));
+    act(() => td.edit(1));
+    const acknowledge = result.current.captureEditHistory();
+    act(() => {
+      for (let i = 1; i <= count; i++) td.edit(1 + i);
+      acknowledge('saved');
+    });
+    expect(result.current.canUndo).toBe(true);
+    act(() => result.current.undo());
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(count));
+    expect(clean).not.toHaveBeenCalled();
+    for (let i = 1; i < count && result.current.canUndo; i++) {
+      act(() => result.current.undo());
+    }
+    expect(td.addFeatures).toHaveBeenLastCalledWith(pointAt(1));
+    expect(td.selectFeature).toHaveBeenLastCalledWith('feat-1');
+    expect(result.current.canUndo).toBe(false);
+    expect(clean).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('useTerraDraw — undo history bound (fix #1778)', () => {
@@ -110,14 +464,14 @@ describe('useTerraDraw — undo history bound (fix #1778)', () => {
   });
 
   it('keeps a drag released outside the map apart from the next one', () => {
-    const container = document.createElement('div');
-    const map = fakeMap(container);
+    const canvas = document.createElement('canvas');
+    const map = fakeMap(canvas);
     const { result } = renderHook(() => useTerraDraw(map, vi.fn(), null));
     const td = lastInstance!;
     td.getSnapshot.mockReturnValue(pointAt(0));
     act(() => result.current.selectFeature('feat-1'));
 
-    const press = () => container.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
+    const press = () => canvas.dispatchEvent(new PointerEvent('pointerdown', { isPrimary: true }));
     press();
     td.getSnapshot.mockReturnValue(pointAt(1));
     act(() => td.emit('change'));

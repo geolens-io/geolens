@@ -208,7 +208,7 @@ export function EmptyStackState({ onOpenAddData, onAddDataset }: EmptyStackState
           'flex items-center gap-2 rounded-md border',
           'bg-[var(--surface-2)] px-3',
           'focus-within:border-primary',
-          'transition-colors duration-[--motion-fast]',
+          'transition-colors duration-(--motion-fast)',
         )}
         style={{ height: '36px' }}
       >
@@ -220,7 +220,7 @@ export function EmptyStackState({ onOpenAddData, onAddDataset }: EmptyStackState
               onOpenAddData(inlineQuery.trim());
             }
           }}
-          className="flex items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none transition-colors duration-[--motion-fast]"
+          className="flex items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none transition-colors duration-(--motion-fast)"
         >
           <Search className="h-4 w-4" aria-hidden="true" />
         </button>

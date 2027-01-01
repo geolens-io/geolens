@@ -16,12 +16,13 @@ import { buildSignedTileUrl } from '@/lib/tile-utils';
 import { formatMutationError } from '@/lib/error-map';
 import { getEnvConfig } from '@/lib/env';
 import { randomId } from '@/lib/random-id';
+import { deepEqual } from '@/lib/deep-equal';
 import {
   PREVIEW_FEATURE_LAYER_IDS,
   PREVIEW_LAYER_IDS,
   previewSourceId,
 } from '@/components/maps/hooks/use-map-layers';
-import type { Map as MaplibreMap, FilterSpecification, GeoJSONSource, MapGeoJSONFeature, Point, VectorTileSource } from 'maplibre-gl';
+import type { Map as MaplibreMap, FilterSpecification, GeoJSONSource, MapGeoJSONFeature, PointLike, VectorTileSource } from 'maplibre-gl';
 import type { Feature, Geometry } from 'geojson';
 
 /**
@@ -152,6 +153,7 @@ interface UseFeatureEditingOptions {
   addFeatures: (features: Feature[]) => { id?: string | number; valid: boolean }[];
   selectFeature: (id: string) => void;
   clear: () => void;
+  captureEditHistory: () => (outcome: 'saved' | 'replaced') => boolean;
   /** Reset the undo ring once a pending edit settles
    *  (save, cancel, or deselection) — NOT on every drag/vertex finish. */
   resetHistory: () => void;
@@ -223,6 +225,7 @@ export function useFeatureEditing({
   addFeatures,
   selectFeature: tdSelectFeature,
   clear,
+  captureEditHistory,
   resetHistory,
 }: UseFeatureEditingOptions) {
   const { t } = useTranslation('dataset');
@@ -253,9 +256,12 @@ export function useFeatureEditing({
   );
 
   const drawingGenerationRef = useRef(0);
+  const selectionGenerationRef = useRef(0);
   useEffect(() => {
     // Subscribe synchronously so batched A→B→A transitions cannot look unchanged.
     const unsubscribe = useDrawingStore.subscribe((state, previous) => {
+      // Switching tools invalidates pending picks without abandoning writes.
+      if (state.activeMode !== previous.activeMode) selectionGenerationRef.current += 1;
       if (state.targetDatasetId !== previous.targetDatasetId || state.isDrawing !== previous.isDrawing) {
         drawingGenerationRef.current += 1;
       }
@@ -483,14 +489,25 @@ export function useFeatureEditing({
     resetHistory();
   }, [mapRef, removeFeatures, clearSelectedFeature, resetHistory]);
 
-  // The selected gid may name a different row in the replacement table.
-  const closeReplacedEdit = useCallback((tileVersion?: number | null) => {
+  const reportReplacedEdit = useCallback((
+    feature: Parameters<typeof setSelectedFeature>[0],
+    epoch: number,
+    tileVersion: number | null | undefined,
+    // Attribute updates and deletes leave any unsaved geometry outside the request.
+    keepGeometry = useDrawingStore.getState().isEditDirty || captureEditHistory()('replaced'),
+  ) => {
+    if (keepGeometry) {
+      // The replacement can reuse this gid for an unrelated row.
+      setSelectedFeature({ ...feature, conflicted: true, datasetReplaced: true }, epoch);
+      if (mapRef.current) showAllFeaturesInTiles(mapRef.current);
+    } else {
+      performDeselect();
+    }
     const message = t('map.featureDatasetReplaced');
     toast.error(message);
-    performDeselect();
     reloadTiles(tileVersion);
     return message;
-  }, [performDeselect, reloadTiles, t]);
+  }, [captureEditHistory, mapRef, performDeselect, setSelectedFeature, reloadTiles, t]);
 
   const reportSelectionConflict = useCallback((
     err: unknown,
@@ -517,6 +534,7 @@ export function useFeatureEditing({
       return;
     }
 
+    const settleHistory = captureEditHistory();
     const epoch = session.sessionEpoch;
     const targetDatasetId = session.targetDatasetId;
     const generation = drawingGenerationRef.current;
@@ -536,6 +554,21 @@ export function useFeatureEditing({
       // already landed server-side, which is as far as a stale caller's
       // responsibility goes.
       if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return;
+      // A drag can pass through the submitted coordinates before pointerup.
+      const current = getSnapshotFeature(sf.tdId);
+      const changed = !!current && !deepEqual(current.geometry, feature.geometry);
+      const dragging = settleHistory('saved');
+      if (current && (changed || dragging)) {
+        setSelectedFeature({
+          ...sf,
+          featureVersion: updated.feature_version ?? sf.featureVersion,
+          conflicted: updated.feature_version === null
+            || (sf.featureVersion !== undefined && updated.feature_version === undefined),
+        }, epoch);
+        setEditDirty(changed);
+        reloadTiles(updated.tile_cache_version);
+        return;
+      }
       toast.success(t('map.featureUpdated'));
       try { removeFeatures([sf.tdId]); } catch { /* already removed */ }
       reloadTiles(updated.tile_cache_version);
@@ -550,7 +583,9 @@ export function useFeatureEditing({
       if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return;
       const replaced = datasetReplaced(err);
       if (replaced) {
-        closeReplacedEdit(replaced.tile_cache_version);
+        const current = getSnapshotFeature(sf.tdId);
+        const keepGeometry = !!current && (!deepEqual(current.geometry, feature.geometry) || settleHistory('replaced'));
+        reportReplacedEdit(sf, epoch, replaced.tile_cache_version, keepGeometry);
         return;
       }
       if (!reportSelectionConflict(err, sf, epoch)) {
@@ -559,7 +594,7 @@ export function useFeatureEditing({
     } finally {
       endWrite(epoch);
     }
-  }, [datasetId, tableName, mapRef, getSnapshotFeature, updateFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, closeReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t]);
+  }, [datasetId, tableName, mapRef, getSnapshotFeature, captureEditHistory, updateFeatureMutation, removeFeatures, clearSelectedFeature, setSelectedFeature, setEditDirty, reloadTiles, resetHistory, reportReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t]);
 
   /** Delete the selected feature. */
   const handleDeleteFeature = useCallback(async () => {
@@ -602,7 +637,7 @@ export function useFeatureEditing({
       if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return;
       const replaced = datasetReplaced(err);
       if (replaced) {
-        closeReplacedEdit(replaced.tile_cache_version);
+        reportReplacedEdit(sf, epoch, replaced.tile_cache_version);
         return;
       }
       if (!reportSelectionConflict(err, sf, epoch)) {
@@ -611,7 +646,7 @@ export function useFeatureEditing({
     } finally {
       endWrite(epoch);
     }
-  }, [datasetId, tableName, mapRef, deleteFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, closeReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t]);
+  }, [datasetId, tableName, mapRef, deleteFeatureMutation, removeFeatures, clearSelectedFeature, reloadTiles, resetHistory, reportReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t]);
 
   /**
    * Update attributes of the selected feature. `applied` says whether the
@@ -675,7 +710,7 @@ export function useFeatureEditing({
         if (isSelectionStale(epoch, targetDatasetId, sf, generation, drawingGenerationRef.current)) return { applied: false };
         const replaced = datasetReplaced(err);
         if (replaced) {
-          const conflictMessage = closeReplacedEdit(replaced.tile_cache_version);
+          const conflictMessage = reportReplacedEdit(sf, epoch, replaced.tile_cache_version);
           return { applied: true, refused: true, conflictMessage };
         }
         if (reportSelectionConflict(err, sf, epoch)) return { applied: true, refused: true };
@@ -690,7 +725,7 @@ export function useFeatureEditing({
         endWrite(epoch);
       }
     },
-    [datasetId, updateFeatureMutation, setSelectedFeature, performDeselect, reloadTiles, closeReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t],
+    [datasetId, updateFeatureMutation, setSelectedFeature, performDeselect, reloadTiles, reportReplacedEdit, reportSelectionConflict, beginWrite, endWrite, t],
   );
 
   const handleEditFinish = useCallback(
@@ -721,9 +756,13 @@ export function useFeatureEditing({
     [clearSelectedFeature],
   );
 
+  const cancelPendingPick = useCallback(() => {
+    selectionGenerationRef.current += 1;
+  }, []);
+
   /** Select a feature from the map by clicking on it. */
   const selectFeatureFromMap = useCallback(
-    async (map: MaplibreMap, point: Point) => {
+    async (map: MaplibreMap, point: PointLike) => {
       if (useDrawingStore.getState().selectedFeature) return;
       if (!datasetId) return;
 
@@ -733,6 +772,10 @@ export function useFeatureEditing({
       const features = map.queryRenderedFeatures(point, { layers: queryLayers });
       if (!features || features.length === 0) return;
 
+      const { activeMode, sessionEpoch: epoch, targetDatasetId } = useDrawingStore.getState();
+      if (activeMode !== 'select') return;
+      const selection = ++selectionGenerationRef.current;
+
       // MVT feature ID is stored in _vectorTileFeature.id by MapLibre,
       // promoted to feature.id via promoteId, or available as a property.
       const gid = renderedFeatureGid(features[0]);
@@ -741,20 +784,12 @@ export function useFeatureEditing({
         return;
       }
 
-      // Captured BEFORE the fetch's await, as in handleEditAttributeSubmit: a
-      // stale resolution must not be accepted just because someone else's fresh
-      // target makes the live epoch look unchanged.
-      const session = useDrawingStore.getState();
-      const epoch = session.sessionEpoch;
-      const targetDatasetId = session.targetDatasetId;
       const generation = drawingGenerationRef.current;
+      const isStalePick = () => selection !== selectionGenerationRef.current
+        || isSelectionStale(epoch, targetDatasetId, null, generation, drawingGenerationRef.current);
       try {
         const fullFeature = await getFeature(datasetId, gid);
-        // Recheck IMMEDIATELY after the await, before ANY map mutation.
-        // setSelectedFeature's epoch check refuses the STORE write, but clear()
-        // and addFeatures() below would already have installed the stale
-        // geometry, and the rest of this block would select it and hide its tile.
-        if (isSelectionStale(epoch, targetDatasetId, null, generation, drawingGenerationRef.current)) return;
+        if (isStalePick()) return;
         if (fullFeature.feature_version === null) {
           toast.info(t('map.featureNotSelectable'));
           return;
@@ -795,10 +830,7 @@ export function useFeatureEditing({
           toast.error(t('map.featureLoadFailed'));
         }
       } catch {
-        // Mirror the success branch's recheck: a failed fetch is feedback for
-        // whoever clicked the feature, not whoever is signed in (or anonymous)
-        // when getFeature() rejects.
-        if (isSelectionStale(epoch, targetDatasetId, null, generation, drawingGenerationRef.current)) return;
+        if (isStalePick()) return;
         toast.error(t('map.featureLoadFailed'));
       }
     },
@@ -816,6 +848,7 @@ export function useFeatureEditing({
     handleHistoryBaseline,
     handleSelectionLost,
     handleEditAttributeSubmit,
+    cancelPendingPick,
     selectFeatureFromMap,
     reloadTiles,
     cleanupOverlayListener,

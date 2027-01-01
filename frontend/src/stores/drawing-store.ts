@@ -9,6 +9,7 @@ interface SelectedFeature {
   tableId?: string | null;
   featureVersion?: string;
   conflicted?: boolean;
+  datasetReplaced?: boolean;
 }
 
 interface DrawingState {

@@ -944,13 +944,19 @@ html [data-sonner-toaster][data-sonner-theme] {
 [data-builder-canvas="true"] .maplibregl-popup {
   z-index: 5;
 }
+/* The fit measures the popup, card and rows as soon as their position or
+   size changes. Even a reduced-motion transition can leave stale bounds. */
+.maplibregl-map .maplibregl-popup,
+.maplibregl-map .maplibregl-popup-content,
+.maplibregl-popup-content [data-popup-rows] {
+  transition-property: none;
+}
 /* Scoped under .maplibregl-map so these rules outrank maplibre-gl.css, whose
    lazily loaded chunk is injected after index.css and would otherwise win with
    `background: #fff` (light popover text on a white card in dark mode). */
 .maplibregl-map .maplibregl-popup-content {
-  /* The fit measures immediately after clearing the transform. Even the
-     reduced-motion transition would return the previous position. */
-  transition-property: none;
+  /* On a short map the card can slide over the tip, which stays on the feature. */
+  z-index: 2;
   background: var(--popover);
   color: var(--popover-foreground);
   box-shadow: var(--elevation-lg);
