@@ -65,7 +65,8 @@ _BATCH_MAX_BYTES = 32 * 1024 * 1024
 # SQLAlchemy's asyncpg cursor reads 50 per round trip whatever is asked.
 _FETCH_ROWS = 50
 
-_COMPRESSION = "zstd"
+# V1 data pages: Snowflake and older pyarrow and polars releases can't read V2.
+_WRITER_OPTIONS = {"compression": "zstd", "data_page_version": "1.0"}
 
 # Bounds on a selection sorted into spatial order. The sort runs inside the
 # first fetch, under one statement timeout, and spills about as many bytes of
@@ -465,7 +466,7 @@ class _GeoParquetWriter:
     def _start_segment(self, schema: pa.Schema) -> None:
         path = f"{self._path}.{len(self._segments)}.part"
         self._segments.append(path)
-        self._writer = pq.ParquetWriter(path, schema, compression=_COMPRESSION)
+        self._writer = pq.ParquetWriter(path, schema, **_WRITER_OPTIONS)
 
     def close(self) -> None:
         if self._writer is None:
@@ -477,7 +478,7 @@ class _GeoParquetWriter:
                 self._geom_col,
                 self._column_types,
             )
-            pq.write_table(empty, self._path, compression=_COMPRESSION)
+            pq.write_table(empty, self._path, **_WRITER_OPTIONS)
             return
         self._writer.close()
         schema = self._writer.schema
@@ -485,7 +486,7 @@ class _GeoParquetWriter:
             os.replace(self._segments[0], self._path)
             return
         # The last segment's schema holds every earlier one.
-        with pq.ParquetWriter(self._path, schema, compression=_COMPRESSION) as output:
+        with pq.ParquetWriter(self._path, schema, **_WRITER_OPTIONS) as output:
             for segment in self._segments:
                 with pq.ParquetFile(segment) as source:
                     for i in range(source.num_row_groups):

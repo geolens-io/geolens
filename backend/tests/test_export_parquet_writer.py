@@ -9,13 +9,17 @@ test_export_parquet.py.
 import io
 import json
 
+import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 from shapely import wkb as shapely_wkb
 from shapely.geometry import Point
 
+from app.processing.export import parquet_rows
 from app.processing.export.parquet import (
     _attr_names,
     _geometry_column_name,
+    _GeoParquetWriter,
     build_geoparquet_table,
 )
 
@@ -97,3 +101,52 @@ def test_build_table_mixed_type_column_falls_back_to_string():
     vals = table.column("weird").to_pylist()
     assert vals[0] == "1"
     assert "nested" in vals[1]
+
+
+def _data_page_types(path) -> set[int]:
+    """The Parquet ``PageType`` of each column chunk's first data page.
+
+    A page header is a Thrift compact struct whose first field is the type, an
+    i32: one field byte (0x15), then the value zigzag-encoded.
+    """
+    data = path.read_bytes()
+    meta = pq.ParquetFile(path).metadata
+    types = set()
+    for g in range(meta.num_row_groups):
+        for c in range(meta.num_columns):
+            offset = meta.row_group(g).column(c).data_page_offset
+            assert data[offset] == 0x15
+            types.add(data[offset + 1] >> 1)
+    return types
+
+
+_DATA_PAGE_V1 = 0
+
+
+@pytest.mark.parametrize(
+    "batches",
+    [[[1, 2]], [[1, 2], [1.5, 2.5]]],
+    ids=["one segment", "merged segments"],
+)
+def test_a_geoparquet_export_has_v1_data_pages(tmp_path, batches):
+    path = tmp_path / "out.parquet"
+    writer = _GeoParquetWriter(str(path), ["n"], "geometry")
+    for values in batches:
+        writer.write([Point(0, 0).wkb, Point(1, 1).wkb], {"n": values})
+    assert len(writer._segments) == len(batches)
+    writer.close()
+
+    assert _data_page_types(path) == {_DATA_PAGE_V1}
+
+
+@pytest.mark.anyio
+async def test_a_workspace_table_has_v1_data_pages(tmp_path, monkeypatch):
+    async def batches(*_args):
+        yield [None, None], {"n": [1, 2]}
+
+    monkeypatch.setattr(parquet_rows, "_stream_batches", batches)
+    path = tmp_path / "rows.parquet"
+    schema = pa.schema([pa.field("n", pa.int64())])
+    await parquet_rows.write_rows(None, "", schema, path, geometry=None)
+
+    assert _data_page_types(path) == {_DATA_PAGE_V1}

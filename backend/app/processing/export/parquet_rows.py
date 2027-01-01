@@ -18,7 +18,7 @@ from app.core.async_io import (
     run_in_thread_draining,
     run_in_thread_draining_capture_cancel,
 )
-from app.processing.export.parquet import _COMPRESSION, _stream_batches
+from app.processing.export.parquet import _WRITER_OPTIONS, _stream_batches
 
 
 class ValueChanged(Exception):
@@ -89,7 +89,7 @@ async def write_rows(
     if geometry is not None and schema.names[-1] != geometry:
         raise ValueError("the geometry field comes last in the schema")
     writer, cancelled = await run_in_thread_draining_capture_cancel(
-        lambda: pq.ParquetWriter(path, schema, compression=_COMPRESSION)
+        lambda: pq.ParquetWriter(path, schema, **_WRITER_OPTIONS)
     )
     rows = 0
     try:
