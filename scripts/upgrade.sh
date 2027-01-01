@@ -718,6 +718,17 @@ checkout_mount() (
   umask 022 && git checkout --quiet "$TARGET_REF" -- "$1" 2>/dev/null
 )
 
+# Naming a service whose profile is off still builds and starts it, and naming
+# one that an override removed fails. An external database doesn't settle it:
+# a db service left active still needs its updates. Call this only once the
+# compose files are synced, since the sync can bring db back.
+db_service_active() {
+  [ "$EXTERNAL_DB" = 1 ] || return 0
+  _active_services="$(compose config --services)" && [ -n "$_active_services" ] \
+    || fail "Could not list the active Compose services. $BACKUP_TAIL"
+  printf '%s\n' "$_active_services" | grep -qx db
+}
+
 say "Step 1/5: syncing release files to ${TARGET_TAG}, then pulling prebuilt images"
 DB_CONF="db/postgresql.conf"
 DB_MOUNT_CHANGED=0
@@ -800,8 +811,12 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
           fi
         else
           warn "${DB_CONF} does not match the installed release — keeping your version."
-          warn "  Review 'git diff ${TARGET_TAG} -- ${DB_CONF}', merge any new settings,"
-          warn "  then apply them with 'docker compose up -d --force-recreate db'."
+          if db_service_active; then
+            warn "  Review 'git diff ${TARGET_TAG} -- ${DB_CONF}', merge any new settings,"
+            warn "  then apply them with 'docker compose up -d --force-recreate db'."
+          else
+            warn "  Your active services leave out db, so there is nothing to apply."
+          fi
         fi
       fi
       rm -f "$_db_conf_target" "$_db_conf_installed"
@@ -829,8 +844,12 @@ if [ "$IS_GIT_CHECKOUT" = "1" ]; then
           fi
         else
           warn "${DB_DOCKERFILE} does not match the installed release — keeping your version."
-          warn "  Review 'git diff ${TARGET_TAG} -- ${DB_DOCKERFILE}', merge any base-image or"
-          warn "  extension bump, then 'docker compose build db && docker compose up -d --force-recreate db'."
+          if db_service_active; then
+            warn "  Review 'git diff ${TARGET_TAG} -- ${DB_DOCKERFILE}', merge any base-image or"
+            warn "  extension bump, then 'docker compose build db && docker compose up -d --force-recreate db'."
+          else
+            warn "  Your active services leave out db, so there is nothing to rebuild."
+          fi
         fi
       fi
       rm -f "$_db_dockerfile_target" "$_db_dockerfile_installed"
@@ -852,15 +871,8 @@ else
   warn "git unavailable or not a git checkout — skipping release-file sync; keeping the current compose/scripts."
 fi
 
-# Naming a service whose profile is off still builds and starts it, and naming
-# one that an override removed fails. An external database doesn't settle it:
-# a db service left active still needs its updates.
 DB_SERVICE_ACTIVE=1
-if [ "$EXTERNAL_DB" = 1 ]; then
-  _active_services="$(compose config --services)" && [ -n "$_active_services" ] \
-    || fail "Could not list the active Compose services. $BACKUP_TAIL"
-  printf '%s\n' "$_active_services" | grep -qx db || DB_SERVICE_ACTIVE=0
-fi
+db_service_active || DB_SERVICE_ACTIVE=0
 
 # Compare the live config even on retries. Apply only a release copy so
 # an upgrade cannot activate an operator's pending tuning by itself.

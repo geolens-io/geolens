@@ -902,9 +902,8 @@ restart and what to do when an upgrade fails partway.
   the new release from starting.
 - `scripts/upgrade.sh` no longer builds or starts `db` when you use an external
   database and your Compose override removes `db` or puts it in an inactive
-  profile. Before, a removed `db` stopped the upgrade before any downtime, and
-  an inactive one was started. If `db` is still active, the script updates it
-  as before.
+  profile. Before, a removed `db` could stop the upgrade, and an inactive one
+  could be started. If `db` is still active, the script updates it as before.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.

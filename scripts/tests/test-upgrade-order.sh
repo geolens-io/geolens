@@ -3017,6 +3017,41 @@ else
   bad "external upgrade skipped a required image update for the active db"
 fi
 
+# A db container left from before the cutover can run an older image. The config
+# matches here, so only the image comparison could ask for a rebuild.
+seed_prod_env
+seed_db_dockerfile "$DOCKERFILE_TARGET_FOR_TESTS"
+printf '%s' "$DOCKERFILE_TARGET_FOR_TESTS" > "$FAKE/.geolens-db-image-built-from"
+printf '%s\n' 'DATABASE_URL_OVERRIDE=postgresql://catalog.invalid/geolens' >> "$FAKE/.env"
+DB_SERVICE=absent DOCKERFILE_SYNC_TEST=1 DB_RUNNING_CONF='temp_file_limit = 4GB' \
+  DB_IMAGE_TAG=geolens-db:local DB_RUNNING_IMAGE_ID=sha256:old DB_BUILT_IMAGE_ID=sha256:new \
+  run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" = 0 ] && [ -n "$(pos_of app_up)" ] \
+   && [ -z "$(pos_of unexpected_db)" ]; then
+  ok "external upgrade without db ignores the image of a leftover db container"
+else
+  bad "a leftover db container made an external upgrade rebuild db (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+fi
+DB_IMAGE_TAG='' DB_RUNNING_IMAGE_ID='' DB_BUILT_IMAGE_ID=''
+
+# The advice for edited db files must not tell the operator to start a db that
+# the install leaves out.
+for service in absent present; do
+  seed_prod_env "temp_file_limit = 9GB"
+  seed_db_dockerfile 'FROM example.invalid/custom-postgis:17
+'
+  printf '%s\n' 'DATABASE_URL_OVERRIDE=postgresql://catalog.invalid/geolens' >> "$FAKE/.env"
+  DB_SERVICE=$service DOCKERFILE_SYNC_TEST=1 run_upgrade ok --external-db-backup-taken 1.2.4
+  kept="$(grep -c 'keeping your version' "$WORK/out.txt")"
+  advised="$(grep -c "docker compose up -d --force-recreate db'" "$WORK/out.txt")"
+  case "$service" in absent) expected=0 ;; *) expected=2 ;; esac
+  if [ "$(cat "$WORK/code.txt")" = 0 ] && [ "$kept" = 2 ] && [ "$advised" = "$expected" ]; then
+    ok "edited db files get the recreate command only for an active db ($service)"
+  else
+    bad "wrong advice for edited db files ($service, exit=$(cat "$WORK/code.txt"), kept=$kept, advised=$advised)"
+  fi
+done
+
 echo "1..$((PASS + FAIL))"
 echo "# $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
