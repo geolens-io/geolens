@@ -7,7 +7,7 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
-## [1.38.0] - 2026-12-26
+## [1.38.0] - 2027-01-01
 
 The catalog's **Needs attention** filter shows missing sources and failed
 refreshes for datasets you can edit. On a tablet, tap **Layers** in the

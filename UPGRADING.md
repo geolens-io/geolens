@@ -699,8 +699,8 @@ includes any IDs the CLI knows.
 
 In JSON mode, `replace` and a new `workspace export` require `--yes`,
 which skips confirmation. An export can resume only while it's queued,
-running or ready. If it has expired, rerunning with `--yes` can start a
-new export.
+running or ready. In any other state, such as failed, cancelled or
+expired, rerunning with `--yes` can start a new snapshot.
 
 See [Exit codes and retries](cli/README.md#exit-codes-and-retries) for the
 other results.
