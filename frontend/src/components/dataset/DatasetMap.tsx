@@ -45,7 +45,6 @@ import {
 import { Button } from '@/components/ui/button';
 import { Focus, Maximize2, Minimize2, PenLine } from 'lucide-react';
 import { toast } from 'sonner';
-import { Point } from 'maplibre-gl';
 import type { LngLatBoundsLike, MapLibreEvent, MapMouseEvent } from 'maplibre-gl';
 import type { Map as MaplibreMap } from 'maplibre-gl';
 import type { Feature, Geometry, GeoJsonProperties } from 'geojson';
@@ -325,8 +324,7 @@ export const DatasetMap = memo(function DatasetMap({
   const setMode = useDrawingStore((s) => s.setMode);
   const clearDrawing = useDrawingStore((s) => s.clearDrawing);
   const selectedFeature = useDrawingStore((s) => s.selectedFeature);
-  // A replacement clears the map selection. Keep the original values available
-  // for copying until the user discards the refused draft.
+  // A replacement can clear the selection. Keep refused values available to copy.
   const [attributeEdit, setAttributeEdit] = useState<{
     feature: NonNullable<typeof selectedFeature>;
     columns: typeof columnInfo;
@@ -424,6 +422,9 @@ export const DatasetMap = memo(function DatasetMap({
     clear,
     undo,
     canUndo,
+    finishSelectionDrag,
+    hasGeometryChanges,
+    captureEditHistory,
     resetHistory,
   } = useTerraDraw(mapInstance, handleDrawFinish, stableEditFinish, stableHistoryBaseline, stableSelectionLost);
 
@@ -452,6 +453,7 @@ export const DatasetMap = memo(function DatasetMap({
     handleHistoryBaseline,
     handleSelectionLost,
     handleEditAttributeSubmit,
+    cancelPendingPick,
     selectFeatureFromMap,
     cleanupOverlayListener,
     resetOverlay,
@@ -467,6 +469,7 @@ export const DatasetMap = memo(function DatasetMap({
     addFeatures,
     selectFeature: tdSelectFeature,
     clear,
+    captureEditHistory,
     resetHistory,
   });
 
@@ -507,10 +510,12 @@ export const DatasetMap = memo(function DatasetMap({
   }, []);
 
   const requestDiscardConfirmation = useCallback((action: () => void, onlyAttributes = false) => {
+    // Pointer capture would keep moving the selection behind the dialog.
+    finishSelectionDrag();
     discardActionRef.current = action;
     setDiscardsAttributes(onlyAttributes);
     setDiscardConfirmOpen(true);
-  }, []);
+  }, [finishSelectionDrag]);
 
   const handleConfirmDiscard = useCallback(() => {
     discardActionRef.current?.();
@@ -519,13 +524,18 @@ export const DatasetMap = memo(function DatasetMap({
     toast(t('map.unsavedDiscarded'));
   }, [t]);
 
+  const hasUnsavedSelection = useCallback(() => {
+    const state = useDrawingStore.getState();
+    return state.selectedFeature !== null && (state.isEditDirty || hasGeometryChanges());
+  }, [hasGeometryChanges]);
+
   const handleDeselect = useCallback(() => {
-    if (useDrawingStore.getState().isEditDirty) {
+    if (hasUnsavedSelection()) {
       requestDiscardConfirmation(performDeselect);
       return;
     }
     performDeselect();
-  }, [performDeselect, requestDiscardConfirmation]);
+  }, [hasUnsavedSelection, performDeselect, requestDiscardConfirmation]);
 
   // Sync activeMode from store to Terra Draw. A finished sketch that can't be
   // edited (the map lost edit rights) or is being saved stops drawing input,
@@ -546,32 +556,42 @@ export const DatasetMap = memo(function DatasetMap({
     if (!map || activeMode !== 'select') return;
 
     const canvas = map.getCanvas();
-    let pointerDownPos: { x: number; y: number } | null = null;
+    let press: PointerEvent | null = null;
     const handlePointerDown = (e: PointerEvent) => {
-      pointerDownPos = { x: e.clientX, y: e.clientY };
+      press = null;
+      if (!e.isPrimary || e.button !== 0 || useDrawingStore.getState().selectedFeature) return;
+      // A previous pick can resolve between this press and its release.
+      cancelPendingPick();
+      press = e;
     };
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!press || press.pointerId !== e.pointerId) return;
+      if (Math.abs(e.clientX - press.clientX) > 5 || Math.abs(e.clientY - press.clientY) > 5) press = null;
+    };
+    const handlePointerCancel = () => { press = null; };
     const handlePointerUp = (e: PointerEvent) => {
-      // Only treat as click if pointer didn't move (not a drag)
-      if (!pointerDownPos) return;
-      const dx = e.clientX - pointerDownPos.x;
-      const dy = e.clientY - pointerDownPos.y;
-      pointerDownPos = null;
-      if (Math.abs(dx) > 5 || Math.abs(dy) > 5) return;
-
-      // Skip if a TerraDraw feature is already selected (drag/edit in progress)
-      if (useDrawingStore.getState().selectedFeature) return;
+      if (!press || press.pointerId !== e.pointerId) return;
+      handlePointerMove(e);
+      if (!press) return;
+      press = null;
+      if (e.button !== 0 || useDrawingStore.getState().selectedFeature) return;
       const rect = canvas.getBoundingClientRect();
-      const point = new Point(e.clientX - rect.left, e.clientY - rect.top);
-      selectFeatureFromMap(map, point);
+      selectFeatureFromMap(map, [e.clientX - rect.left, e.clientY - rect.top]);
     };
 
-    canvas.addEventListener('pointerdown', handlePointerDown, { capture: true });
-    canvas.addEventListener('pointerup', handlePointerUp, { capture: true });
+    canvas.addEventListener('pointerdown', handlePointerDown, true);
+    canvas.addEventListener('pointermove', handlePointerMove, true);
+    canvas.addEventListener('pointercancel', handlePointerCancel, true);
+    canvas.addEventListener('pointerup', handlePointerUp, true);
+    window.addEventListener('blur', handlePointerCancel);
     return () => {
-      canvas.removeEventListener('pointerdown', handlePointerDown, { capture: true } as EventListenerOptions);
-      canvas.removeEventListener('pointerup', handlePointerUp, { capture: true } as EventListenerOptions);
+      canvas.removeEventListener('pointerdown', handlePointerDown, true);
+      canvas.removeEventListener('pointermove', handlePointerMove, true);
+      canvas.removeEventListener('pointercancel', handlePointerCancel, true);
+      canvas.removeEventListener('pointerup', handlePointerUp, true);
+      window.removeEventListener('blur', handlePointerCancel);
     };
-  }, [activeMode, mapInstance, selectFeatureFromMap]);
+  }, [activeMode, mapInstance, cancelPendingPick, selectFeatureFromMap]);
 
   useEffect(() => {
     const map = mapInstance;
@@ -619,11 +639,7 @@ export const DatasetMap = memo(function DatasetMap({
         if (isFeatureMutationPending || selectedFeature?.conflicted) return;
         const hasSketchInProgress = canUndo && useDrawingStore.getState().activeMode !== 'select';
         if (selectedFeature) {
-          if (useDrawingStore.getState().isEditDirty) {
-            requestDiscardConfirmation(performDeselect);
-            return;
-          }
-          performDeselect();
+          handleDeselect();
           return;
         }
         if (hasSketchInProgress) {
@@ -639,7 +655,7 @@ export const DatasetMap = memo(function DatasetMap({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [activeMode, canUndo, clear, isFeatureMutationPending, performDeselect, requestDiscardConfirmation, selectedFeature, shortcutsEnabled, tdSetMode]);
+  }, [activeMode, canUndo, clear, handleDeselect, isFeatureMutationPending, requestDiscardConfirmation, selectedFeature, shortcutsEnabled, tdSetMode]);
 
   useEffect(() => {
     if (!isDrawing) return;
@@ -1029,33 +1045,26 @@ export const DatasetMap = memo(function DatasetMap({
 
   const handleCloseDrawing = useCallback(() => {
     if (isFeatureMutationPending) return;
-    const hasDirtyFeatureEdit = Boolean(useDrawingStore.getState().selectedFeature) &&
-      useDrawingStore.getState().isEditDirty;
-    const hasSketchInProgress = canUndo && activeMode !== null && activeMode !== 'select';
 
-    if (hasDirtyFeatureEdit || hasSketchInProgress) {
+    if (hasUnsavedSelection() || hasSketchInProgress) {
       requestDiscardConfirmation(finishDrawingSession);
       return;
     }
 
     finishDrawingSession();
-  }, [activeMode, canUndo, finishDrawingSession, isFeatureMutationPending, requestDiscardConfirmation]);
+  }, [finishDrawingSession, hasSketchInProgress, hasUnsavedSelection, isFeatureMutationPending, requestDiscardConfirmation]);
 
   const handleModeChange = useCallback(
     (nextMode: string) => {
       if (nextMode === activeMode || isFeatureMutationPending) return;
 
-      const sf = useDrawingStore.getState().selectedFeature;
-      const hasDirtyFeatureEdit = Boolean(sf) && useDrawingStore.getState().isEditDirty;
-      const hasSketchInProgress = canUndo && activeMode !== null && activeMode !== 'select';
-
-      if (sf && nextMode !== 'select') {
+      if (useDrawingStore.getState().selectedFeature && nextMode !== 'select') {
         const switchMode = () => {
           performDeselect();
           setMode(nextMode);
         };
 
-        if (hasDirtyFeatureEdit) {
+        if (hasUnsavedSelection()) {
           requestDiscardConfirmation(switchMode);
           return;
         }
@@ -1074,7 +1083,7 @@ export const DatasetMap = memo(function DatasetMap({
 
       setMode(nextMode);
     },
-    [activeMode, canUndo, clear, isFeatureMutationPending, performDeselect, requestDiscardConfirmation, setMode],
+    [activeMode, clear, hasSketchInProgress, hasUnsavedSelection, isFeatureMutationPending, performDeselect, requestDiscardConfirmation, setMode],
   );
 
   const handleUndo = useCallback(() => {
@@ -1300,7 +1309,7 @@ export const DatasetMap = memo(function DatasetMap({
           isMutating={isFeatureMutationPending}
           selectionNotice={selectedFeature?.conflicted ? (
             <UnsavedEditNotice
-              message={t('map.featureChanged')}
+              message={selectedFeature.datasetReplaced ? t('map.featureDatasetReplaced') : t('map.featureChanged')}
               onDiscard={handleDeselect}
               disabled={isFeatureMutationPending}
             />

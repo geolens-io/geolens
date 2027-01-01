@@ -277,22 +277,27 @@ async def _create_items(session, prefix: str, extents: dict[str, str]) -> dict:
     rasters, vectors = {}, {}
     for name, wkt in extents.items():
         raster = await create_raster_dataset(
-            session, created_by=admin_id, name=f"{token} raster {name}"
+            session,
+            created_by=admin_id,
+            name=f"{token} raster {name}",
+            commit=False,
         )
         await session.execute(
             update(Record)
             .where(Record.id == raster.record_id)
             .values(spatial_extent=func.ST_GeomFromText(wkt, 4326))
         )
-        await session.commit()
         rasters[name] = str(raster.id)
         vector = await create_dataset(
             session,
             created_by=admin_id,
             name=f"{token} vector {name}",
             spatial_extent_wkt=wkt,
+            commit=False,
         )
         vectors[name] = str(vector.id)
+    # Route handlers read the completed fixture through separate sessions.
+    await session.commit()
     return {"token": token, "rasters": rasters, "vectors": vectors}
 
 

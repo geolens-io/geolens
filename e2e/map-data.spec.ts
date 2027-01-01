@@ -135,6 +135,78 @@ test.describe('Viewer Map data panel', () => {
     await expect(panel.getByRole('heading', { name: 'Features in this view' })).toBeVisible();
   });
 
+  async function clickCentrePoint(page: Page) {
+    const canvas = page.locator('canvas.maplibregl-canvas');
+    await expect(page.locator('[data-map-ready="true"]')).toBeVisible({ timeout: 20_000 });
+    await canvas.hover();
+    await expect(canvas).toHaveCSS('cursor', 'pointer');
+    await canvas.click();
+    const card = page.locator('.maplibregl-popup-content');
+    await expect(card.getByText('park', { exact: true })).toBeVisible();
+    return { canvas, card };
+  }
+
+  async function openShortMapPopup(page: Page) {
+    await openViewer(page, mapId);
+    const { card } = await clickCentrePoint(page);
+    // Leave less than two rows of space while keeping the feature centred.
+    await page.locator('[data-map-frame]').evaluate((el) => { el.style.maxHeight = '156px'; });
+    const rows = card.locator('[data-popup-rows]');
+    await expect.poll(() => rows.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    return { card, rows };
+  }
+
+  test('a scrolling feature popup stays still with reduced motion', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const { card, rows } = await openShortMapPopup(page);
+    const close = card.getByRole('button', { name: 'Close popup' });
+    const frames = await close.evaluate(async (button) => {
+      const popup = button.closest('.maplibregl-popup-content')!;
+      const map = popup.closest('.maplibregl-map')!.getBoundingClientRect();
+      const samples = [];
+      for (let i = 0; i < 8; i++) {
+        // test-wait: changing row height schedules another fit on a later frame.
+        await new Promise(requestAnimationFrame);
+        const { top, bottom, left, right } = popup.getBoundingClientRect();
+        const close = button.getBoundingClientRect();
+        samples.push({
+          inside: top >= map.top && bottom <= map.bottom && left >= map.left && right <= map.right,
+          top, bottom, left, right, closeX: close.x, closeY: close.y,
+        });
+      }
+      return samples;
+    });
+    expect(frames[0].inside).toBe(true);
+    for (const frame of frames) expect(frame).toEqual(frames[0]);
+    await rows.hover();
+    await page.mouse.wheel(0, 100);
+    await expect.poll(() => rows.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  });
+
+  test('the feature popup tip does not paint over the rows on a short map', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const { rows } = await openShortMapPopup(page);
+    // The hovered row contrasts with the tip even where there is no text.
+    await rows.getByRole('button').first().hover();
+    const tip = page.locator('.maplibregl-popup-tip');
+    const clip = (await tip.boundingBox())!;
+    const box = (await rows.boundingBox())!;
+    expect(clip.x).toBeGreaterThanOrEqual(box.x);
+    expect(clip.x + clip.width).toBeLessThanOrEqual(box.x + box.width);
+    expect(clip.y + clip.height / 2).toBeGreaterThanOrEqual(box.y);
+    expect(clip.y + clip.height).toBeLessThanOrEqual(box.y + box.height);
+
+    const capture = () => page.screenshot({ clip, animations: 'disabled' });
+    const painted = await capture();
+    const visibility = await tip.evaluate((el) => el.style.visibility);
+    try {
+      await tip.evaluate((el) => { el.style.visibility = 'hidden'; });
+      expect(await capture()).toEqual(painted);
+    } finally {
+      await tip.evaluate((el, value) => { el.style.visibility = value; }, visibility);
+    }
+  });
+
   test('the open feature popup follows the legend with reduced motion', async ({ page }) => {
     await page.setViewportSize({ width: 620, height: 760 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -145,13 +217,7 @@ test.describe('Viewer Map data panel', () => {
     await toggle.click();
     await expect(legend).toHaveCount(0);
 
-    const canvas = page.locator('canvas.maplibregl-canvas');
-    await expect(page.locator('[data-map-ready="true"]')).toBeVisible({ timeout: 20_000 });
-    await canvas.hover();
-    await expect(canvas).toHaveCSS('cursor', 'pointer');
-    await canvas.click();
-    const card = page.locator('.maplibregl-popup-content');
-    await expect(card.getByText('park', { exact: true })).toBeVisible();
+    const { canvas, card } = await clickCentrePoint(page);
 
     // Bring the two-field card level with the legend without moving its point off centre.
     await page.setViewportSize({ width: 620, height: 480 });

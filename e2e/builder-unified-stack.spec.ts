@@ -1,7 +1,6 @@
-import { test, expect, type Page, type Response, getAuthToken } from './helpers/session';
+import { test, expect, type Page, type Response } from './helpers/session';
 import { authHeaders, createMap, deleteMap } from './helpers/maps';
-import { deleteDataset, seedDataset, type SeededDataset } from './helpers/catalog';
-import path from 'path';
+import { deleteDataset, seedDataset, seedDemDataset, type SeededDataset } from './helpers/catalog';
 
 // ---------------------------------------------------------------------------
 // Setup helpers
@@ -62,7 +61,33 @@ function assertConsoleClean({ errors, warnings }: ConsoleGate) {
 
 let mapId: string;
 let emptyMapId: string;
-let hasDemLayer = false;
+const vectors: SeededDataset[] = [];
+const layerIds: string[] = [];
+
+function stackOrder(page: Page) {
+  return page.locator('[aria-label="Map layers"] [id^="stack-row-"]')
+    .evaluateAll((rows) => rows.map((row) => row.id));
+}
+
+async function swapVectorLayers(page: Page) {
+  const [first, second] = layerIds.map((id) => `stack-row-${id}`);
+  const basemap = 'stack-row-basemap-group';
+  await expect.poll(() => stackOrder(page)).toEqual([first, second, basemap]);
+  const grip = page.locator(`#${second}`).getByRole('button', {
+    name: `Drag to reorder ${vectors[1].title}`,
+    exact: true,
+  });
+  await grip.focus();
+  await page.keyboard.press('Space');
+  await expect(grip).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('ArrowUp');
+  const swapped = [second, first, basemap];
+  await expect.poll(() => stackOrder(page)).toEqual(swapped);
+  await grip.press('Space');
+  await expect(grip).toHaveAttribute('aria-pressed', 'false');
+  await expect.poll(() => stackOrder(page)).toEqual(swapped);
+  return swapped;
+}
 
 // ---------------------------------------------------------------------------
 // Test suite
@@ -75,85 +100,33 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
   // beforeAll: create test maps + add layer fixtures
   // -------------------------------------------------------------------------
 
-  test.beforeAll(async () => {
-    const token = getAuthToken();
-    const headers = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    };
-
-    // -- 1. Create the primary test map (used for most tests) --
-    const mapRes = await fetch(`${BASE_URL}/api/maps/`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        name: 'E2E Unified Stack UAT',
-        description: 'Phase 1038 BSR-25 + BSR-27 UAT',
-      }),
-    });
-    expect(mapRes.ok, `Create primary map: ${mapRes.status}`).toBe(true);
-    const mapData = await mapRes.json() as { id: string };
-    mapId = mapData.id;
-    expect(mapId).toBeTruthy();
-
-    // -- 2. Find vector datasets and add up to two to the primary map --
-    // Test 1 (drag-reorder) requires ≥2 data rows above basemap-group so the
-    // v1011 `disabled.droppable` per-drag-source contract for basemap-group
-    // does not block ArrowUp/ArrowDown swaps between data layers.
-    const dsRes = await fetch(`${BASE_URL}/api/datasets/?limit=20`, { headers });
-    expect(dsRes.ok).toBe(true);
-    const dsPayload = await dsRes.json() as { datasets?: Array<{ id: string; record_type?: string; is_dem?: boolean }>; items?: Array<{ id: string; record_type?: string; is_dem?: boolean }> };
-    const allDatasets = dsPayload.datasets ?? dsPayload.items ?? [];
-    const vectorDatasets = allDatasets.filter((ds) => ds.record_type === 'vector_dataset');
-    const layersToAdd = vectorDatasets.length >= 2
-      ? vectorDatasets.slice(0, 2)
-      : (vectorDatasets[0] ? [vectorDatasets[0]] : allDatasets.slice(0, 1));
-
-    for (const ds of layersToAdd) {
-      if (!ds?.id) continue;
-      const layerRes = await fetch(`${BASE_URL}/api/maps/${mapId}/layers/`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ dataset_id: ds.id }),
+  test.beforeAll(async ({ request }) => {
+    mapId = await createMap(request, 'E2E Unified Stack UAT');
+    for (const title of ['E2E Stack First', 'E2E Stack Second']) {
+      const vector = await seedDataset(title);
+      vectors.push(vector);
+      const added = await request.post(`${BASE_URL}/api/maps/${mapId}/layers/`, {
+        headers: authHeaders(),
+        data: { dataset_id: vector.id },
       });
-      expect(layerRes.ok, `Add data layer: ${layerRes.status}`).toBe(true);
-    }
-
-    // -- 3. Check for a DEM dataset (test 3 will skip gracefully if absent) --
-    const demDataset = allDatasets.find((ds) => ds.record_type === 'raster_dataset' && ds.is_dem === true);
-    if (demDataset?.id) {
-      await fetch(`${BASE_URL}/api/maps/${mapId}/layers/`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ dataset_id: demDataset.id }),
+      expect(added.ok(), `Add vector layer: ${added.status()}`).toBe(true);
+      const layer = await added.json();
+      expect(layer).toMatchObject({
+        id: expect.any(String),
+        dataset_id: vector.id,
+        dataset_record_type: 'vector_dataset',
       });
-      hasDemLayer = true;
+      layerIds.push(layer.id);
     }
-
-    // -- 4. Create an empty map (for tests 6 and 7) --
-    const emptyMapRes = await fetch(`${BASE_URL}/api/maps/`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        name: 'E2E Unified Stack UAT — Empty',
-        description: 'Phase 1038 empty-state UAT',
-      }),
-    });
-    expect(emptyMapRes.ok, `Create empty map: ${emptyMapRes.status}`).toBe(true);
-    const emptyMapData = await emptyMapRes.json() as { id: string };
-    emptyMapId = emptyMapData.id;
+    emptyMapId = await createMap(request, 'E2E Unified Stack UAT — Empty');
   });
 
-  // -------------------------------------------------------------------------
-  // afterAll: delete all created test maps
-  // -------------------------------------------------------------------------
-
-  test.afterAll(async () => {
-    const authHeader = { Authorization: `Bearer ${getAuthToken()}` };
-    for (const id of [mapId, emptyMapId]) {
-      if (id) {
-        await fetch(`${BASE_URL}/api/maps/${id}`, { method: 'DELETE', headers: authHeader });
-      }
+  test.afterAll(async ({ request }) => {
+    try {
+      await Promise.all([mapId, emptyMapId].filter(Boolean).map((id) => deleteMap(request, id)));
+    } finally {
+      const deleted = await Promise.all(vectors.map(({ id, title }) => deleteDataset(id, title)));
+      expect(deleted).not.toContain(false);
     }
   });
 
@@ -167,54 +140,7 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     await page.goto(`/maps/${mapId}`);
     await waitForBuilder(page);
 
-    // Collect the initial row order
-    const rows = page.locator('[id^="stack-row-"]');
-    const initialIds = await rows.evaluateAll((els: Element[]) => els.map((e) => e.id));
-
-    // v1011 disabled.droppable per-drag-source contract: while a data layer is
-    // being dragged, the basemap-group sortable is droppable-disabled so
-    // dnd-kit's closestCenter fallback can't resolve to it. Drag-reorder must
-    // therefore be exercised between two non-basemap rows, not against the
-    // basemap-group row.
-    const dataRowIds = initialIds.filter((id) => id !== 'stack-row-basemap-group');
-
-    if (dataRowIds.length < 2) {
-      // Test env has <2 data layers — cannot exercise data-row drag-reorder.
-      // Assert at least the listbox rendered cleanly and bail out.
-      await expect(rows.first()).toBeVisible();
-      assertConsoleClean(gate);
-      return;
-    }
-
-    // Use keyboard drag via dnd-kit keyboard sensor:
-    // Focus the drag handle of the second data row, press Space, ArrowUp, Space
-    // to swap it with the data row above it.
-    const secondDataRowId = dataRowIds[1].replace('stack-row-', '');
-    const dragHandleLocator = page
-      .locator(`#stack-row-${secondDataRowId}`)
-      .getByRole('button', { name: new RegExp('Drag to reorder', 'i') });
-
-    if (await dragHandleLocator.count() === 0) {
-      // Handle not found — skip drag assertion but verify rows are present
-      await expect(rows.first()).toBeVisible();
-      assertConsoleClean(gate);
-      return;
-    }
-
-    await dragHandleLocator.focus();
-    await page.keyboard.press('Space'); // lift
-    await page.keyboard.press('ArrowUp'); // move up
-    await page.keyboard.press('Space'); // drop
-
-    // test-wait: lets the drag-and-drop re-render settle before reading the row order
-    await page.waitForTimeout(300);
-
-    const reorderedIds = await rows.evaluateAll((els: Element[]) => els.map((e) => e.id));
-    const reorderedDataRowIds = reorderedIds.filter((id) => id !== 'stack-row-basemap-group');
-    // The second data row should have swapped with the row above it. This must
-    // check the actual row order, not just that a transient drag overlay appeared.
-    expect(reorderedDataRowIds[0]).toBe(`stack-row-${secondDataRowId}`);
-
+    await swapVectorLayers(page);
     assertConsoleClean(gate);
   });
 
@@ -232,74 +158,75 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
     const basemapDock = page.getByTestId('basemap-dock');
     await expect(basemapDock).toBeVisible({ timeout: 10_000 });
 
-    // The expand/collapse button on the basemap group row
-    const expandBtn = basemapDock.getByRole('button', {
-      name: /toggle basemap group/i,
-    });
-
-    if (await expandBtn.count() === 0) {
-      // No expandable basemap group present — skip gracefully
-      assertConsoleClean(gate);
-      return;
-    }
-
-    // Click to expand
-    await expandBtn.click();
-
-    // After expansion: the children container should be visible with sublayer rows
-    const childrenContainer = page.locator('[data-testid^="basemap-group-children-"]');
-    await expect(childrenContainer).toBeVisible({ timeout: 5_000 });
-
-    // At least one sublayer row should be present inside
-    const sublayerRows = childrenContainer.locator('[id^="stack-row-"]');
-    await expect(sublayerRows.first()).toBeVisible({ timeout: 5_000 });
+    const expand = basemapDock.getByRole('button', { name: 'Toggle basemap group', exact: true });
+    const children = basemapDock.getByRole('group', { name: 'Basemap sublayers' });
+    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await expect(children).toBeHidden();
+    await expand.click();
+    await expect(expand).toHaveAttribute('aria-expanded', 'true');
+    await expect(children).toBeVisible();
+    await expect(children.locator('[id="stack-row-basemap:roads"]')).toBeVisible();
 
     assertConsoleClean(gate);
   });
 
   // =========================================================================
-  // Test 3: DEM render-mode switch preserves source binding (skip if no DEM)
+  // Test 3: DEM render-mode switch preserves source binding
   // =========================================================================
 
-  test('3. DEM render-mode switch preserves source binding', async ({ page }) => {
-    if (!hasDemLayer) {
-      test.skip(true, 'No DEM dataset available in the test environment — skipping DEM render-mode test');
-    }
+  test('3. DEM render-mode switch preserves source binding', async ({ page, request }) => {
+    const dem = await seedDemDataset();
+    let demMapId = '';
+    try {
+      demMapId = await createMap(request, 'E2E Unified Stack DEM');
+      const url = `${BASE_URL}/api/maps/${demMapId}`;
+      const paint = { 'hillshade-exaggeration': 0.7 };
+      const added = await request.post(`${url}/layers/`, {
+        headers: authHeaders(),
+        data: { dataset_id: dem.id, paint },
+      });
+      expect(added.ok(), `Add DEM layer: ${added.status()}`).toBe(true);
+      const { id } = await added.json() as { id: string };
+      const gate = attachConsoleGate(page);
+      await page.goto(`/maps/${demMapId}`);
+      await waitForBuilder(page);
+      await page.locator(`#stack-row-${id}`).click();
+      const editor = page.getByTestId('builder-layer-editor');
+      const overlay = editor.getByRole('switch', { name: 'Hillshade shading' });
+      const terrain = editor.getByRole('switch', { name: 'Use as 3D terrain' });
+      await expect(overlay).toBeChecked();
+      await expect(terrain).not.toBeChecked();
 
-    const gate = attachConsoleGate(page);
+      async function saveAndCheckBinding(mode: 'hillshade' | 'terrain') {
+        const saved = page.waitForResponse((response) => isMapUpdateResponse(response, demMapId));
+        await page.getByRole('button', { name: /save/i }).first().click();
+        expect((await saved).ok()).toBe(true);
+        const details = await request.get(url, { headers: authHeaders() });
+        expect(details.ok()).toBe(true);
+        expect(await details.json()).toMatchObject({
+          terrain_config: { enabled: true, source_dataset_id: dem.id },
+          layers: [{ id, dataset_id: dem.id, is_dem: true, paint, style_config: { render_mode: mode } }],
+        });
+        await expect(editor).toBeVisible();
+        await expect(terrain).toBeChecked();
+        await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
+      }
 
-    await page.goto(`/maps/${mapId}`);
-    await waitForBuilder(page);
-
-    // Find a DEM layer row (it will have a TypePill showing "DEM")
-    const demRow = page.locator('[id^="stack-row-"]').filter({ has: page.locator('span', { hasText: /^DEM/i }) }).first();
-
-    if (await demRow.count() === 0) {
-      // No DEM row visible — skip
+      // Bind terrain first so switching off the overlay must preserve a live source.
+      await terrain.click();
+      await expect(terrain).toBeChecked();
+      await saveAndCheckBinding('hillshade');
+      await overlay.click();
+      await expect(overlay).not.toBeChecked();
+      await saveAndCheckBinding('terrain');
       assertConsoleClean(gate);
-      return;
+    } finally {
+      try {
+        if (demMapId) await deleteMap(request, demMapId);
+      } finally {
+        expect(await deleteDataset(dem.id, dem.title), 'Delete DEM fixture').toBe(true);
+      }
     }
-
-    // Click the DEM row to open the editor
-    await demRow.click();
-
-    const editor = page.getByTestId('builder-layer-editor');
-    await expect(editor).toBeVisible({ timeout: 10_000 });
-
-    // Look for the render-mode pill strip (demEditor section with Hillshade / Color / Contour)
-    const hillshadeOption = editor.getByRole('radio', { name: /hillshade/i }).or(
-      editor.getByRole('button', { name: /hillshade/i }),
-    );
-
-    if (await hillshadeOption.count() > 0) {
-      await hillshadeOption.first().click();
-
-      // The editor should still be open with no errors
-      await expect(editor).toBeVisible();
-      await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
-    }
-
-    assertConsoleClean(gate);
   });
 
   // =========================================================================
@@ -525,52 +452,36 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
   // Test 9: Save and reload preserves layer order
   // =========================================================================
 
-  test('9. save and reload preserves layer order', async ({ page }) => {
+  test('9. save and reload preserves layer order', async ({ page, request }) => {
     const gate = attachConsoleGate(page);
 
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`/maps/${mapId}`);
     await waitForBuilder(page);
 
-    // Capture current row order
-    const rows = page.locator('[id^="stack-row-"]');
-    const initialCount = await rows.count();
-
-    if (initialCount < 2) {
-      // Cannot test reorder with fewer than 2 rows — just verify save works
-      const saveResponsePromise = page.waitForResponse(
-        (response) => isMapUpdateResponse(response, mapId),
-      );
-      await page.getByRole('button', { name: /save/i }).first().click();
-      expect((await saveResponsePromise).status()).toBe(200);
-      await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
-      assertConsoleClean(gate);
-      return;
-    }
-
-    // Capture the initial order
-    const orderBeforeSave = await rows.evaluateAll((els: Element[]) => els.map((e) => e.id));
+    const orderBeforeSave = await swapVectorLayers(page);
 
     // Save the map
     const saveResponsePromise = page.waitForResponse(
       (response) => isMapUpdateResponse(response, mapId),
     );
-    await page.getByRole('button', { name: /save/i }).first().click();
+    await page.getByRole('button', { name: /^Save \(/ }).click();
     const saveResponse = await saveResponsePromise;
     expect(saveResponse.status()).toBe(200);
 
     // No error toasts after save
     await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0, { timeout: 5_000 });
 
-    // Reload and verify order is preserved
+    const persisted = await request.get(`${BASE_URL}/api/maps/${mapId}`, { headers: authHeaders() });
+    expect(persisted.ok()).toBe(true);
+    expect(await persisted.json()).toMatchObject({
+      layers: [{ id: layerIds[1], sort_order: 0 }, { id: layerIds[0], sort_order: 1 }],
+    });
+
     await page.reload();
     await waitForBuilder(page);
-
-    const rowsAfterReload = page.locator('[id^="stack-row-"]');
-    await expect(rowsAfterReload.first()).toBeVisible();
-
-    const orderAfterReload = await rowsAfterReload.evaluateAll((els: Element[]) => els.map((e) => e.id));
-    expect(orderAfterReload, 'Layer order should be preserved after save and reload').toEqual(orderBeforeSave);
+    await expect(page.locator(`#stack-row-${layerIds[1]}`)).toBeVisible();
+    await expect.poll(() => stackOrder(page)).toEqual(orderBeforeSave);
 
     await expect(page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0);
 
@@ -581,56 +492,34 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
   // Test 10: User folder groups save and reload through persisted layer metadata
   // =========================================================================
 
-  test('10. folder group from row menu saves and reloads', async ({ page }) => {
+  test('10. folder group from row menu saves and reloads', async ({ page, request }) => {
     const gate = attachConsoleGate(page);
-    const token = getAuthToken();
-    const headers = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    };
-    const authHeader = { Authorization: `Bearer ${token}` };
-    let groupMapId = '';
-
+    const groupMapId = await createMap(
+      request,
+      'E2E Folder Group Persistence',
+      'Temporary map for folder-group save/reload coverage',
+    );
     try {
-      const mapRes = await fetch(`${BASE_URL}/api/maps/`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          name: 'E2E Folder Group Persistence',
-          description: 'Temporary map for folder-group save/reload coverage',
-        }),
-      });
-      expect(mapRes.ok, `Create folder-group map: ${mapRes.status}`).toBe(true);
-      groupMapId = ((await mapRes.json()) as { id: string }).id;
-
-      const dsRes = await fetch(`${BASE_URL}/api/datasets/?limit=20`, { headers });
-      expect(dsRes.ok).toBe(true);
-      const dsPayload = await dsRes.json() as { datasets?: Array<{ id: string; record_type?: string }>; items?: Array<{ id: string; record_type?: string }> };
-      const allDatasets = dsPayload.datasets ?? dsPayload.items ?? [];
-      const vectorDatasets = allDatasets.filter((ds) => ds.record_type === 'vector_dataset' && ds.id);
-      expect(vectorDatasets.length).toBeGreaterThan(0);
-      const layersToAdd = vectorDatasets.length >= 2 ? vectorDatasets.slice(0, 2) : [vectorDatasets[0], vectorDatasets[0]];
-
-      for (const ds of layersToAdd) {
-        const layerRes = await fetch(`${BASE_URL}/api/maps/${groupMapId}/layers/`, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify({ dataset_id: ds.id }),
+      const rowIds: string[] = [];
+      for (const vector of vectors) {
+        const added = await request.post(`${BASE_URL}/api/maps/${groupMapId}/layers/`, {
+          headers: authHeaders(),
+          data: { dataset_id: vector.id },
         });
-        expect(layerRes.ok, `Add group test layer: ${layerRes.status}`).toBe(true);
+        expect(added.ok(), `Add group test layer: ${added.status()}`).toBe(true);
+        const layer = await added.json();
+        expect(layer).toMatchObject({ id: expect.any(String), dataset_id: vector.id });
+        rowIds.push(`stack-row-${layer.id}`);
       }
 
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.goto(`/maps/${groupMapId}`);
       await waitForBuilder(page);
 
-      const rows = page.locator('[id^="stack-row-"]');
-      const rowIds = await rows.evaluateAll((els: Element[]) => els.map((e) => e.id));
-      const dataRowIds = rowIds.filter((id) => id !== 'stack-row-basemap-group');
-      expect(dataRowIds.length).toBeGreaterThanOrEqual(2);
-
-      const targetLayerId = dataRowIds[0].replace('stack-row-', '');
-      const targetRow = page.locator(`#stack-row-${targetLayerId}`);
+      const rows = page.locator('[aria-label="Map layers"] [id^="stack-row-"]:not(#stack-row-basemap-group)');
+      await expect(rows).toHaveCount(2);
+      await expect.poll(() => stackOrder(page)).toEqual([...rowIds, 'stack-row-basemap-group']);
+      const targetRow = page.locator(`#${rowIds[0]}`);
       await targetRow.hover();
       await targetRow.locator('[data-kebab-trigger]').click();
       // "New group…" lives inside the "Add to group…" submenu.
@@ -657,9 +546,7 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
 
       assertConsoleClean(gate);
     } finally {
-      if (groupMapId) {
-        await fetch(`${BASE_URL}/api/maps/${groupMapId}`, { method: 'DELETE', headers: authHeader });
-      }
+      await deleteMap(request, groupMapId);
     }
   });
 
@@ -669,16 +556,13 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
 
   test('11. add layer from a folder menu keeps the Add Dataset dialog open', async ({ page, request }) => {
     const gate = attachConsoleGate(page);
-    const datasets = await request.get(`${BASE_URL}/api/datasets/?limit=20`, { headers: authHeaders() });
-    const { datasets: found = [] } = await datasets.json() as { datasets?: Array<{ id: string; record_type?: string }> };
-    const vector = found.find((ds) => ds.record_type === 'vector_dataset');
-    expect(vector, 'the stack has a vector dataset').toBeTruthy();
+    const vector = vectors[0];
     const folderMapId = await createMap(request, 'E2E Folder Add Layer');
 
     try {
       const layerRes = await request.post(`${BASE_URL}/api/maps/${folderMapId}/layers/`, {
         headers: authHeaders(),
-        data: { dataset_id: vector!.id },
+        data: { dataset_id: vector.id },
       });
       expect(layerRes.ok(), `Add layer: ${layerRes.status()}`).toBe(true);
 
@@ -686,7 +570,10 @@ test.describe.serial('Builder Unified Stack UAT (Phase 1038, BSR-25 + BSR-27)', 
       await page.goto(`/maps/${folderMapId}`);
       await waitForBuilder(page);
 
-      const layerRow = page.locator('[id^="stack-row-"]:not(#stack-row-basemap-group):not([id^="stack-row-group-"])').first();
+      const layer = await layerRes.json();
+      expect(layer).toMatchObject({ id: expect.any(String), dataset_id: vector.id, dataset_record_type: 'vector_dataset' });
+      const layerRow = page.locator(`#stack-row-${layer.id}`);
+      await expect(layerRow).toBeVisible();
       await layerRow.hover();
       await layerRow.locator('[data-kebab-trigger]').click();
       await page.getByTestId('kebab-add-to-group').click();

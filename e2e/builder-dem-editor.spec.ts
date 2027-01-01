@@ -96,6 +96,30 @@ test.describe('builder DEM editor (composable hillshade + terrain)', () => {
 
     // Open the DEM layer editor from its stack row.
     const demRow = page.locator('[id^="stack-row-"]').filter({ hasText: /DEM|Hillshade/i }).first();
+    const chip = demRow.getByText(/^[⛰◬▦]$/);
+    await expect(chip).toBeVisible();
+    const raster = await chip.evaluate((element) => {
+      const style = getComputedStyle(element);
+      for (const name of ['--type-raster', '--type-raster-bg']) {
+        if (!CSS.supports('color', style.getPropertyValue(name).trim())) {
+          throw new Error(`Missing or invalid raster color ${name}`);
+        }
+      }
+      // Resolve theme tokens with the browser's computed color serialization.
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--type-raster)';
+      probe.style.backgroundColor = 'var(--type-raster-bg)';
+      element.append(probe);
+      try {
+        const { color, backgroundColor } = getComputedStyle(probe);
+        return { color, backgroundColor };
+      } finally {
+        probe.remove();
+      }
+    });
+    await expect(chip).toHaveCSS('color', raster.color);
+    await expect(chip).toHaveCSS('background-color', raster.backgroundColor);
+    await expect(chip).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
     await demRow.click();
     const editor = page.getByTestId('builder-layer-editor');
     await expect(editor).toBeVisible();

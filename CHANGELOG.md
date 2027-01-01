@@ -407,7 +407,11 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
   may have started, so check it before retrying on 4 or 5. There are two
   exceptions. `admin users import` names the user who may exist under
   `unconfirmed`. `workspace export` and `arcgis migrate` don't set it when they
-  can't read the status of work they are following, and a rerun follows that work.
+  can't read the status of work they are following. A rerun of `arcgis migrate`
+  uses its saved state. `workspace export` resumes a saved export only while
+  it's queued, running or ready. In any other state, or when a file of a
+  ready export was gone during the download, a retry with `--yes` can start
+  a new snapshot without asking.
 - `POST /api/ingest/manifest/apply` identifies a spare upload by
   `unused_upload_id` when a dataset is unchanged or only its sharing changes.
   The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
@@ -422,6 +426,24 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
 
 ### Fixed
 
+- On short maps, feature popups stay still with reduced motion and the arrow no longer covers field values.
+- On the dataset map, you can keep editing a shape while it saves and undo
+  later edits back to the saved shape. The map asks before discarding a drag
+  that changed the shape. A late response can no longer replace your new
+  selection or interrupt a drawing.
+- If you try to save attributes or delete a feature after someone replaces
+  the dataset, the map keeps your unsaved changes to the shape and warns
+  you that the data changed.
+- In the map builder, elevation icons use the theme's raster colors. New
+  layers fade in and panel controls follow the theme's transition speed.
+- **Opening the discard dialog stops a drag on the dataset map.** The
+  feature stays where you left it as you move the pointer to the dialog.
+  Releasing the right mouse button over a vertex after pressing it outside
+  the map no longer deletes that vertex.
+- **Shift-dragging over a selected shape zooms the dataset map without
+  moving the shape.** Pressing Delete on the map no longer removes the
+  shape from your current edit. To delete it, choose **Delete feature**
+  on the drawing toolbar and confirm.
 - If the browser restores graphics while a map is opening, the editor
   and viewer can finish loading the map without a page reload.
 - The feature attribute window stays visible when the dataset map is full
@@ -537,7 +559,7 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
   used to go back one mouse movement at a time.
 - `scripts/seed-showcase.py --prune-userdata --execute` now keeps every dataset
   titled "Manhattan Building Heights", whoever owns it. The Manhattan map
-  examples use that layer.
+  examples use that layer. (thanks @swastiktawate, #4603)
 - `geolens publish` no longer imports only the last layer of a file with
   several and reports success. When more than one has features it lists the
   layers and exits 2, and the new `--layer` option picks one. `geolens replace`
@@ -926,6 +948,10 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
   closes after it stops the API and worker but before it saves the rollback
   record. Once the migration succeeds, a closed output pipe no longer stops
   the new release from starting.
+- `scripts/upgrade.sh` no longer builds or starts `db` when you use an external
+  database and your Compose override removes `db` or puts it in an inactive
+  profile. Before, a removed `db` could stop the upgrade, and an inactive one
+  could be started. If `db` is still active, the script updates it as before.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
