@@ -320,7 +320,7 @@ export const StackRow = memo(function StackRow({
         // Row states — unified: either single-selection focus OR multi-selection shows primary tint
         rowStateClasses({ selected: selected || isMultiSelected, isDragging }),
         // Entry animation — animate-in/fade-in from tw-animate-css
-        isFresh && 'animate-in fade-in duration-[--motion-fast]',
+        isFresh && 'animate-in fade-in animation-duration-(--motion-fast)',
       )}
       onClick={handleRowClick}
       onContextMenu={kebabMenu.onContextMenu}

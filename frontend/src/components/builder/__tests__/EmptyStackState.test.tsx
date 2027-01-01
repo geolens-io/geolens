@@ -271,21 +271,16 @@ describe('EmptyStackState', () => {
     expect(cardContainer!.className).not.toContain('bg-[var(--surface-1)]');
   });
 
-  it('Test 12 (AUD-24): inline search container has transition-colors duration-[--motion-fast]', () => {
+  it('uses the fast color transition on the inline search container', () => {
     render(<EmptyStackState {...defaultProps()} />);
-    const input = screen.getByRole('searchbox');
-    // The search container is the parent of the input
-    const container = input.closest('div');
-    expect(container).not.toBeNull();
-    expect(container!.className).toContain('transition-colors');
-    expect(container!.className).toContain('duration-[--motion-fast]');
+    const container = screen.getByRole('searchbox').closest('div');
+    expect(container).toHaveClass('transition-colors', 'duration-(--motion-fast)');
   });
 
-  it('Test 13 (AUD-24): search icon button has transition-colors duration-[--motion-fast]', () => {
+  it('uses the fast color transition on the search icon button', () => {
     render(<EmptyStackState {...defaultProps()} />);
     const searchBtn = screen.getByRole('button', { name: 'Search and open Add Data modal' });
-    expect(searchBtn.className).toContain('transition-colors');
-    expect(searchBtn.className).toContain('duration-[--motion-fast]');
+    expect(searchBtn).toHaveClass('transition-colors', 'duration-(--motion-fast)');
   });
 
   it('Test 14 (AUD-02): eyebrowClassName is exported from EmptyStackState', async () => {

@@ -262,7 +262,7 @@ const SublayerRow = memo(function SublayerRow({
       <div className="flex items-center justify-center h-[22px] w-[22px]">
         {sublayer.kind === 'raster' ? (
           <span
-            className="flex items-center justify-center h-[22px] w-[22px] rounded-sm bg-[--type-raster-bg] text-[--type-raster] text-xs font-semibold"
+            className="flex items-center justify-center h-[22px] w-[22px] rounded-sm bg-type-raster-bg text-type-raster text-xs font-semibold"
             aria-hidden="true"
           >
             ▦

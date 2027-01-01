@@ -126,7 +126,7 @@ export const BasemapGroupRow = memo(function BasemapGroupRow({
         }}
         className={cn(
           'flex items-center justify-center h-6 w-6 -mx-1 rounded-sm text-muted-foreground',
-          'transition-transform duration-[--motion-fast]',
+          'transition-transform duration-(--motion-fast)',
           'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           isExpanded && 'rotate-90',
         )}

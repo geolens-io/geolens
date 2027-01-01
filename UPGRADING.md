@@ -489,11 +489,18 @@ version can still overwrite a newer edit, reset field metadata or delete a
 feature or column. An API instance older than 1.38 ignores the version and
 reports success, so pause competing edits until every instance is upgraded.
 
-In QGIS, agree on one editor per feature and add the layer again before
-starting work. **Sync selected GeoLens layer edits** in the 0.2.2 plugin
-doesn't send a feature version. If two people change the same field, the
-last sync wins. Deleting a feature can also erase a colleague's newer edit
-without warning.
+**QGIS edits.** Pause **Sync selected GeoLens layer edits** before an upgrade
+or rollback. Export local edits to a separate file before closing QGIS or
+reloading a layer. Once every API instance runs the target version, add the
+layer again and compare your saved edits with the current features before
+you resume Sync.
+
+For conflict checks to work, every API instance must run GeoLens 1.38 or
+later and the plugin must send the version it loaded for each feature.
+Plugin 0.2.2 omits that version. If you use that plugin or an older API,
+assign one editor per feature and add the layer again before you start
+editing. Without a version check, the last sync wins and a deletion can
+erase a colleague's newer edit without warning.
 
 **Dataset and story sharing.** Pause changes to group access and story
 details until all API instances run 1.38. Upgrade the API before serving

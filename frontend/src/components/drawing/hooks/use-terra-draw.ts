@@ -56,7 +56,7 @@ function canUndoFrom(ringLength: number, hasBaseline: boolean): boolean {
  * across mounts (e.g. after error boundary recovery) causes
  * "Can not register unless mode is unregistered".
  */
-function createTerraDrawModes() {
+function createTerraDrawModes(canDragSelection: () => boolean, canClickSelection: () => boolean) {
   return [
   new TerraDrawPointMode({
     styles: {
@@ -116,6 +116,24 @@ function createTerraDrawModes() {
   }),
   new TerraDrawSelectMode({
     allowManualDeselection: true,
+    // DatasetMap handles Escape and confirms deletion. Terra Draw's keyup
+    // handlers would bypass those checks and drop the unsaved selection.
+    keyEvents: {
+      deselect: null,
+      delete: null,
+      rotate: ['Control', 'r'],
+      scale: ['Control', 's'],
+    },
+    // Terra Draw starts a drag on pointermove, which omits the pressed button.
+    // It also treats an unmatched release as a click, which can delete a vertex.
+    pointerEvents: {
+      leftClick: canClickSelection,
+      rightClick: canClickSelection,
+      contextMenu: false,
+      onDragStart: canDragSelection,
+      onDrag: canDragSelection,
+      onDragEnd: true,
+    },
     flags: {
       point: {
         feature: { draggable: true },
@@ -278,6 +296,12 @@ export function useTerraDraw(
   clear: () => void;
   undo: () => void;
   canUndo: boolean;
+  /** Finish a held selection drag at its current geometry, keeping its undo step. */
+  finishSelectionDrag: () => void;
+  /** Compare the latest edit with the saved geometry, even before pointerup. */
+  hasGeometryChanges: () => boolean;
+  /** Report an unfinished drag and commit the Undo baseline only on success. */
+  captureEditHistory: () => (outcome: 'saved' | 'replaced') => boolean;
   /** Reset the undo ring without touching the canvas; callers decide when a
    *  pending edit's history is discarded (save, cancel, deselection). */
   resetHistory: () => void;
@@ -301,6 +325,14 @@ export function useTerraDraw(
   // True from an edit's first `change` until its `finish`: every change of one
   // drag updates the same undo step.
   const isEditOpenRef = useRef(false);
+  const pressedPointerRef = useRef<{
+    id: number;
+    button: number;
+    finish: () => void;
+    discard: () => void;
+  } | null>(null);
+  const matchedReleaseRef = useRef(false);
+  const discardingPressRef = useRef(false);
   // The TRUE pre-edit snapshot, held outside the bounded ring so it survives
   // eviction past MAX_UNDO_HISTORY edits. null means no baseline was captured
   // this session, and undo() must never report reaching baseline then.
@@ -348,7 +380,10 @@ export function useTerraDraw(
 
     const td = new TerraDraw({
       adapter: new TerraDrawMapLibreGLAdapter({ map }),
-      modes: createTerraDrawModes(),
+      modes: createTerraDrawModes(
+        () => pressedPointerRef.current?.button === 0,
+        () => matchedReleaseRef.current,
+      ),
       // Undo in an unfinished line or polygon takes back its last vertex.
       // Terra Draw's session history isn't used for edits: it counts loading a
       // feature as a step, so undo would remove the feature being edited.
@@ -384,6 +419,7 @@ export function useTerraDraw(
     if (!draw) return;
 
     const handler = (id: string | number, context: { action: string; mode: string }) => {
+      if (discardingPressRef.current) return;
       const feature = draw.getSnapshotFeature(id);
       if (!feature) return;
 
@@ -448,21 +484,82 @@ export function useTerraDraw(
     };
   }, [draw]);
 
-  // Terra Draw hears a pointerup only on the canvas, so a drag released outside
-  // it never finishes. The next press starts another edit all the same.
+  // A save can settle between the press and Terra Draw's first geometry change.
   useEffect(() => {
     if (!map) return;
-    const container = map.getCanvasContainer();
-    const closeEdit = (event: PointerEvent) => {
-      if (event.isPrimary) isEditOpenRef.current = false;
+    const canvas = map.getCanvas();
+    let interruptedPointer: number | null = null;
+    const interrupt = () => {
+      const pointerId = pressedPointerRef.current?.id;
+      pressedPointerRef.current = null;
+      if (pointerId !== undefined && drawRef.current?.enabled) {
+        // Terra Draw ignores pointercancel. A buttonless release ends its drag
+        // and restores panning without turning an interrupted press into a click.
+        canvas.dispatchEvent(new PointerEvent('pointerup', { pointerId, isPrimary: true, button: -1 }));
+        interruptedPointer = pointerId;
+      }
+      isEditOpenRef.current = false;
     };
-    container.addEventListener('pointerdown', closeEdit, { capture: true });
-    return () => container.removeEventListener('pointerdown', closeEdit, { capture: true });
+    const discard = () => {
+      // End the drag in its original mode, without reporting a discarded edit.
+      discardingPressRef.current = true;
+      try {
+        interrupt();
+      } finally {
+        discardingPressRef.current = false;
+      }
+    };
+    const press = (event: PointerEvent) => {
+      if (!event.isPrimary) return;
+      if (event.pointerId === interruptedPointer) interruptedPointer = null;
+      isEditOpenRef.current = false;
+      pressedPointerRef.current = null;
+      if (selectedFeatureIdRef.current === null) return;
+      // MapLibre chooses rotation or box zoom at press time. Keep tracking
+      // the release even if the modifier lifts before the mouse button.
+      const navigating = event.pointerType === 'mouse'
+        && (event.ctrlKey || (event.button === 0 && event.shiftKey));
+      const button = navigating ? -1 : event.button;
+      canvas.setPointerCapture(event.pointerId);
+      pressedPointerRef.current = { id: event.pointerId, button, finish: interrupt, discard };
+    };
+    const release = (event: PointerEvent) => {
+      // The adapter's target-only check loses the primary press if a second
+      // finger lifts first. Match the pointer before Terra Draw handles the click.
+      const pressed = pressedPointerRef.current;
+      matchedReleaseRef.current = pressed?.id === event.pointerId && pressed.button === event.button;
+      // After an interruption Terra Draw treats a second release as a click.
+      if (event.pointerId === interruptedPointer) {
+        interruptedPointer = null;
+        if (event.type === 'pointerup' && event.composedPath().includes(canvas)) event.stopPropagation();
+        return;
+      }
+      if (event.pointerId !== pressed?.id) return;
+      // On the canvas, let Terra Draw finish the step after its last change.
+      if (event.type === 'pointerup' && event.composedPath().includes(canvas)) {
+        pressedPointerRef.current = null;
+      } else {
+        interrupt();
+      }
+    };
+    canvas.addEventListener('pointerdown', press, true);
+    window.addEventListener('pointerup', release, true);
+    window.addEventListener('pointercancel', release, true);
+    window.addEventListener('blur', interrupt);
+    return () => {
+      canvas.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('pointerup', release, true);
+      window.removeEventListener('pointercancel', release, true);
+      window.removeEventListener('blur', interrupt);
+      pressedPointerRef.current = null;
+      isEditOpenRef.current = false;
+    };
   }, [map]);
 
   const setMode = useCallback(
     (mode: string) => {
       if (!draw?.enabled) return;
+      pressedPointerRef.current?.discard();
       draw.setMode(mode);
       // A mode switch starts a fresh session: no cross-mode undo, a new
       // baseline (the canvas as setMode left it), and no selection.
@@ -489,6 +586,9 @@ export function useTerraDraw(
   const removeFeatures = useCallback(
     (ids: (string | number)[]) => {
       if (!draw?.enabled) return;
+      if (selectedFeatureIdRef.current !== null && ids.includes(selectedFeatureIdRef.current)) {
+        pressedPointerRef.current?.discard();
+      }
       draw.removeFeatures(ids);
     },
     [draw],
@@ -497,6 +597,7 @@ export function useTerraDraw(
   const selectFeature = useCallback(
     (id: string) => {
       if (!draw?.enabled) return;
+      pressedPointerRef.current?.discard();
       // draw.selectFeature emits its own `change` event synchronously;
       // suppress the ring listener so that seed event is never recorded.
       isSeedingSessionRef.current = true;
@@ -580,15 +681,50 @@ export function useTerraDraw(
 
   const clear = useCallback(() => {
     if (!draw?.enabled) return;
+    pressedPointerRef.current?.discard();
     draw.clear();
     emptyHistory();
     baselineRef.current = null;
     selectedFeatureIdRef.current = null;
   }, [draw, emptyHistory]);
 
+  const finishSelectionDrag = useCallback(() => {
+    pressedPointerRef.current?.finish();
+  }, []);
+
+  const hasGeometryChanges = useCallback(() => {
+    const current = historyRef.current.at(-1);
+    const baseline = baselineRef.current;
+    return current !== undefined && (baseline === null || !sameShapes(baseline, current));
+  }, []);
+
+  const captureEditHistory = useCallback(() => {
+    const saved = historyRef.current.at(-1);
+    // A drag replaces the open step, and a long save can outlive the undo ring.
+    const submitted = new WeakSet(historyRef.current);
+    return (outcome: 'saved' | 'replaced') => {
+      const canDrag = pressedPointerRef.current?.button === 0;
+      if (outcome === 'replaced') return canDrag || isEditOpenRef.current;
+      if (!saved) return false;
+      baselineRef.current = saved;
+      historyRef.current = historyRef.current.filter((step) => !submitted.has(step));
+      const dragging = canDrag
+        || (isEditOpenRef.current && historyRef.current.length > 0);
+      // Crossing the saved position leaves no step to undo until the next move.
+      if (historyRef.current.length === 0
+        || (historyRef.current.length === 1 && sameShapes(saved, historyRef.current[0]))) {
+        emptyHistory();
+      } else {
+        setCanUndo(true);
+      }
+      return dragging;
+    };
+  }, [emptyHistory]);
+
   // Unlike clear(), leaves the canvas alone: save, cancel and deselection
   // remove features themselves via removeFeatures.
   const resetHistory = useCallback(() => {
+    pressedPointerRef.current?.discard();
     emptyHistory();
     baselineRef.current = null;
     // Keeps our record in step with the caller's selection store so a stale id
@@ -607,6 +743,9 @@ export function useTerraDraw(
     clear,
     undo,
     canUndo,
+    finishSelectionDrag,
+    hasGeometryChanges,
+    captureEditHistory,
     resetHistory,
   };
 }

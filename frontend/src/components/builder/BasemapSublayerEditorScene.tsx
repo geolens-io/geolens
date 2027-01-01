@@ -284,7 +284,7 @@ export function BasemapSublayerEditorScene({
           >
             <ChevronRight
               className={cn(
-                'h-4 w-4 shrink-0 transition-transform duration-[--motion-fast]',
+                'h-4 w-4 shrink-0 transition-transform duration-(--motion-fast)',
                 resetOpen ? 'rotate-90' : 'rtl-mirror',
               )}
               aria-hidden="true"
