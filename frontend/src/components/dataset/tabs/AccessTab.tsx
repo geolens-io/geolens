@@ -134,10 +134,13 @@ function withLimit(ogcFeaturesUrl: string, limit: number): string {
 /**
  * A URL as one word in sh, PowerShell and the Windows command prompt, which
  * knows only double quotes. What they expand inside those is percent-encoded.
- * The command prompt also replaces %NAME% where the name begins like an escape,
- * so the character after an escape that begins with a letter is encoded too.
- * Left are %CD% and other names of two hex digits, alone or before punctuation,
- * and names that begin with a digit: encoding those would change real escapes.
+ * The command prompt replaces %NAME% with a variable, and a name can begin like
+ * an escape. So the character after an escape that begins with a letter is
+ * encoded too, which ends the name there. After %CD that would spell %CD%, the
+ * current folder, so the next character stays and the one after it is encoded.
+ * The command prompt can't escape a %, so some names still work: %CD% and other
+ * names of two hex digits, %CD and one more character, and names that begin with
+ * a digit. An address with %CD! gives %CD%21, since bash needs the ! encoded.
  * Brackets and braces are encoded because curl sends a request for each value
  * of [1-100] or {a,b}. Only the brackets of an IPv6 host stay.
  */
@@ -149,7 +152,7 @@ function shellUrl(url: string): string {
       return c === '!' ? '%21' : encodeURIComponent(c);
     })
     .replace(
-      /(%[A-Fa-f][0-9A-Fa-f])([\w\-.~])/g,
+      /(%CD[\w\-.~]|%(?!CD)[A-F][\dA-F])([\w\-.~])/gi,
       (_, escape: string, c: string) => `${escape}%${c.charCodeAt(0).toString(16).toUpperCase()}`,
     );
   return `"${plain}"`;

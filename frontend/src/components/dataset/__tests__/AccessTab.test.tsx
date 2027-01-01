@@ -306,6 +306,10 @@ describe('AccessTab', () => {
     ['/&calc&/a|b/items', '/&calc&/a%7Cb/items?limit=10'],
     ['/%PATH%/<a>^{b}!`c`/items', '/%25PATH%25/%3Ca%3E%5E%7Bb%7D%21%60c%60/items?limit=10'],
     ['/%DB_PASSWORD%/items', '/%DB%5FPASSWORD%25/items?limit=10'],
+    ['/%DATE%/items', '/%DA%54E%25/items?limit=10'],
+    ['/%CDa/%cdZ/items', '/%CDa/%cdZ/items?limit=10'],
+    ['/%CDndice%20b/items', '/%CDn%64ice%20b/items?limit=10'],
+    ['/%CDN_API_KEY%41/items', '/%CDN%5FAPI_KEY%41/items?limit=10'],
     ['/%E2%82%ACCESS_TOKEN%41/items', '/%E2%82%AC%43ESS_TOKEN%41/items?limit=10'],
     ['/caf\u00e9/a%20b%2Fc/items?bbox=1.5,-2,3,4&f=json', '/caf%C3%A9/a%20b%2Fc/items?bbox=1.5%2C-2%2C3%2C4&f=json&limit=10'],
   ])('writes the curl address for %s in double quotes with nothing a shell expands', (path, printed) => {
