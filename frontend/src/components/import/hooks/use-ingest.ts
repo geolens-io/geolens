@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '@/lib/query-keys';
+import { retryUpTo } from '@/lib/query-retry';
 import { getJobStatus, getJobStatusByDataset, retryJob, cancelJob, discoverTables, bulkRegisterTables, getUploadConfig, createVrt, getCapabilities, listDatabaseTables } from '@/api/ingest';
 import { ApiError, apiFetch } from '@/api/client';
 import { useAuthStore } from '@/stores/auth-store';
@@ -82,11 +83,7 @@ export function useDatasetJobStatus(datasetId: string | null) {
     // Don't retry on 404 — that's the "no job" case, not a transient failure.
     // Don't retry on 401 — anonymous public dataset pages should not emit
     // repeated protected-job endpoint failures if auth state changes mid-load.
-    retry: (failureCount, error) => {
-      if (error instanceof ApiError && error.status === 404) return false;
-      if (error instanceof ApiError && error.status === 401) return false;
-      return failureCount < 2;
-    },
+    retry: retryUpTo(2, [401, 404]),
   });
 }
 /**

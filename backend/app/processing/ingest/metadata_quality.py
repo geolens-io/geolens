@@ -1,9 +1,9 @@
 """Dataset quality scoring.
 
-Four weighted dimensions over a landed table and its record. Every
-database-backed dimension degrades to a passing score on any error: the score
-is descriptive, and a failure to compute it must never fail the ingest that
-produced the data.
+Four weighted dimensions over a landed table and its record. A dimension whose
+query times out is left out of the score, and on any other error it degrades to
+a passing one: the score is descriptive, and a failure to compute it must never
+fail the ingest that produced the data.
 """
 
 from datetime import datetime, timezone
@@ -12,12 +12,30 @@ from typing import TYPE_CHECKING
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.sqlstate import is_query_canceled
 from app.core.record_types import is_table_or_raster_backed
 from app.platform.sql_text import quote_ident_for_text
 from app.processing.ingest.metadata_sql import _qtable, _validate_table_name
 
 if TYPE_CHECKING:
     from app.core.processing_port import Dataset, Record
+
+_WEIGHTS = {
+    "metadata_completeness": 30,
+    "geometry_validity": 30,
+    "attribute_completeness": 25,
+    "crs_defined": 15,
+}
+
+
+def _weighted_overall(scores: dict[str, float | None]) -> int:
+    """The weighted mean; a missing dimension's weight goes to the others."""
+    present = {name: score for name, score in scores.items() if score is not None}
+    total = sum(_WEIGHTS[name] for name in present)
+    overall = 0.0
+    for name, score in present.items():
+        overall += score * (_WEIGHTS[name] / total)
+    return round(overall)
 
 
 async def _score_metadata_completeness(
@@ -59,8 +77,9 @@ async def _score_geometry_validity(
     max_rows: int,
     *,
     schema: str = "data",
-) -> float:
-    """Percentage of valid geometries (0-100). Degrades to 100 on error."""
+) -> float | None:
+    """Percentage of valid geometries (0-100). None when the query times out;
+    degrades to 100 on any other error."""
     if not has_geometry:
         return 100.0
     try:
@@ -75,10 +94,9 @@ async def _score_geometry_validity(
             val = result.scalar_one_or_none()
             if val is not None:
                 return round(float(val), 1)
-    except (
-        Exception
-    ):  # broad: ST_IsValid quality score is non-fatal; degrade to 100.0 on any DB error
-        pass
+    except Exception as exc:  # broad: ST_IsValid quality score is non-fatal; degrade to 100.0 on any other DB error
+        if is_query_canceled(exc):
+            return None
     return 100.0
 
 
@@ -88,8 +106,9 @@ async def _score_attribute_completeness(
     column_info: list[dict],
     *,
     schema: str = "data",
-) -> float:
-    """Average non-null percentage across non-geometry columns (0-100)."""
+) -> float | None:
+    """Average non-null percentage across non-geometry columns (0-100). None
+    when the query times out; degrades to 100 on any other error."""
     non_geom_cols = [
         c
         for c in column_info
@@ -112,8 +131,9 @@ async def _score_attribute_completeness(
                 col_scores: list[float] = [float(v) for v in row if v is not None]
                 if col_scores:
                     return round(sum(col_scores) / len(col_scores), 1)
-    except Exception:  # broad: attribute completeness score is non-fatal; degrade to 100.0 on any DB error
-        pass
+    except Exception as exc:  # broad: attribute completeness score is non-fatal; degrade to 100.0 on any other DB error
+        if is_query_canceled(exc):
+            return None
     return 100.0
 
 
@@ -162,9 +182,11 @@ async def score_quality(
 
     ``record_type``, ``geometry_type`` and ``srid`` are arguments so a
     measurement can be scored before it is written. Returns a dict with the
-    overall score and the per-dimension scores. A dataset that neither a
-    feature table nor a raster asset backs (a tileset, a point cloud) is scored
-    on its metadata alone: its ``table_name`` names no table.
+    overall score and the per-dimension scores. A dimension that a table record
+    lacks, or whose query timed out, is None, and its weight goes to the others.
+    A dataset that neither a feature table nor a raster asset backs (a tileset,
+    a point cloud) is scored on its metadata alone: its ``table_name`` names no
+    table.
     """
     _validate_table_name(table_name)
     has_geometry = geometry_type is not None
@@ -195,31 +217,15 @@ async def score_quality(
         schema=schema,
     )
 
-    # Table records have no geometry_validity/crs_defined; re-normalize
-    # weights to metadata (30) + attribute (25) = 55 total.
-    if record_type == "table":
-        overall = round(metadata_score * (30 / 55) + attribute_score * (25 / 55))
-        return {
-            "overall": overall,
-            "metadata_completeness": metadata_score,
-            "attribute_completeness": attribute_score,
-            "geometry_validity": None,
-            "crs_defined": None,
-            "computed_at": datetime.now(timezone.utc).isoformat(),
-        }
-
-    overall = round(
-        metadata_score * 0.30
-        + geometry_score * 0.30
-        + attribute_score * 0.25
-        + crs_score * 0.15
-    )
-
-    return {
-        "overall": overall,
+    is_table = record_type == "table"
+    scores = {
         "metadata_completeness": metadata_score,
-        "geometry_validity": geometry_score,
+        "geometry_validity": None if is_table else geometry_score,
         "attribute_completeness": attribute_score,
-        "crs_defined": crs_score,
+        "crs_defined": None if is_table else crs_score,
+    }
+    return {
+        "overall": _weighted_overall(scores),
+        **scores,
         "computed_at": datetime.now(timezone.utc).isoformat(),
     }

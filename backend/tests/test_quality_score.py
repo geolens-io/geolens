@@ -11,10 +11,14 @@ Requirements:
 """
 
 import uuid
+from contextlib import asynccontextmanager
 from datetime import date
+from types import SimpleNamespace
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.exc import DBAPIError
+
 from app.modules.catalog.datasets.domain.models import Dataset, Record, RecordKeyword
 
 from tests.factories import get_user_id
@@ -196,6 +200,75 @@ async def test_compute_quality_score_minimal_dataset(test_db_session):
     # Cleanup
     await test_db_session.execute(text(f"DROP TABLE IF EXISTS data.{tmp_table}"))
     await test_db_session.commit()
+
+
+class _FailingSession:
+    """A session whose geometry or attribute query fails with one SQLSTATE."""
+
+    def __init__(self, failures: dict[str, str]):
+        self._failures = failures
+
+    @asynccontextmanager
+    async def begin_nested(self):
+        yield
+
+    async def execute(self, statement):
+        query = "geometry" if "ST_IsValid" in str(statement) else "attributes"
+        if code := self._failures.get(query):
+            raise DBAPIError("SELECT", {}, SimpleNamespace(sqlstate=code))
+        return SimpleNamespace(scalar_one_or_none=lambda: 90, one_or_none=lambda: (70,))
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("record_type", "failures", "geometry", "attributes", "overall"),
+    [
+        ("vector_dataset", {}, 90.0, 70.0, 72),
+        ("vector_dataset", {"geometry": "57014"}, None, 70.0, 64),
+        ("vector_dataset", {"attributes": "57014"}, 90.0, None, 72),
+        (
+            "vector_dataset",
+            {"geometry": "57014", "attributes": "57014"},
+            None,
+            None,
+            60,
+        ),
+        (
+            "vector_dataset",
+            {"geometry": "42P01", "attributes": "42P01"},
+            100.0,
+            100.0,
+            82,
+        ),
+        ("table", {}, None, 70.0, 54),
+        ("table", {"attributes": "57014"}, None, None, 40),
+        ("table", {"attributes": "42P01"}, None, 100.0, 67),
+    ],
+)
+async def test_a_timed_out_query_leaves_its_component_out_of_the_score(
+    monkeypatch, record_type, failures, geometry, attributes, overall
+):
+    """Metadata scores 40 and CRS 100; the other weights are rescaled."""
+    from app.processing.ingest import metadata_quality
+
+    async def metadata(_session, _record) -> float:
+        return 40.0
+
+    monkeypatch.setattr(metadata_quality, "_score_metadata_completeness", metadata)
+    score = await metadata_quality.score_quality(
+        _FailingSession(failures),
+        "ds_test",
+        [{"name": "val", "type": "text"}],
+        record=SimpleNamespace(),
+        record_type=record_type,
+        geometry_type=None if record_type == "table" else "Point",
+        srid=4326,
+    )
+    assert score["geometry_validity"] == geometry
+    assert score["attribute_completeness"] == attributes
+    assert score["overall"] == overall
+    assert score["metadata_completeness"] == 40.0
+    assert score["crs_defined"] == (None if record_type == "table" else 100.0)
 
 
 # ---------------------------------------------------------------------------

@@ -408,6 +408,33 @@ confirm the recovery point with your provider. Run the
 Read the section of every release after the one you run, up to the one you
 install. The newest comes first.
 
+### Upgrading to releases after 1.38.0
+
+#### Read requests stop after 60 seconds
+
+In releases after 1.38.0, each database query of a read request stops after 60
+seconds and the request answers 503 with `code: "query_timeout"`. Before,
+signed-in callers and API keys had 300 seconds. Writes, map tiles and the
+dataset, user CSV and audit log exports keep the limits they had.
+
+To restore the old limit, set `DB_READ_TIMEOUT_SECONDS=0` in `.env` and recreate
+the API container. Reads then follow `DB_STATEMENT_TIMEOUT_SECONDS` again. To
+allow a different time, set `DB_READ_TIMEOUT_SECONDS` to that number of seconds,
+up to the value of `DB_STATEMENT_TIMEOUT_SECONDS`. If you raised
+`DB_ANONYMOUS_READ_TIMEOUT_SECONDS` above 60, raise this setting too, because the
+shorter one applies.
+
+If you turned `DB_STATEMENT_TIMEOUT_SECONDS` off and rely on a limit set on the
+database role, set `DB_READ_TIMEOUT_SECONDS=0` too, because the read limit
+replaces the role's.
+
+Listing a column's values and computing its statistics both read the whole table,
+so either can time out on a very large one. Categorical styling needs the values,
+and graduated styling needs the statistics.
+
+If a script sends a read again after any 503, make it stop on `query_timeout`:
+the same request would time out again.
+
 ### Upgrading to 1.38
 
 1.38 runs eight migrations, 0114 to 0121. 0114 pauses
