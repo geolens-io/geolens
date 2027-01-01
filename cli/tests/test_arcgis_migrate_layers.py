@@ -892,8 +892,64 @@ def test_the_token_is_not_sent_to_a_host_outside_the_organization(
     assert all(token not in s.body.decode() for s in geolens.seen)
     assert service.bodies(PROBE) == []
     error = _state(plan_file)["items"][A1]["error"]
-    assert error.startswith("the service host collector")
+    assert error.startswith("the service host 'collector.example.net' is")
     assert "is not one of the organization's servers" in error
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "gis.example.net;$(date)",
+        "gis&date&",
+        "a|b",
+        "a%b%",
+        "[::1]",
+        "--help",
+        "-gis.example.net",
+    ],
+)
+def test_no_command_is_suggested_for_a_host_it_could_not_take(
+    runner, tmp_path, geolens, host
+):
+    url = f"https://{host}/arcgis/rest/services/P/FeatureServer"
+    plan_file = _write_plan(tmp_path, {A1: url})
+    FakeImport(geolens, [_layer(0, "Parcels")])
+
+    _migrate(runner, plan_file, "--only", A1, "--token", secrets.token_urlsafe(16))
+
+    error = _state(plan_file)["items"][A1]["error"]
+    assert "the ArcGIS token was not sent" in error
+    assert error.endswith("its host name can't be used in a command")
+    assert "--trust-service-host" not in error
+
+
+@pytest.mark.parametrize("control", ["\x1b", "\x9b", "\x07", "\u202e"])
+def test_a_refused_host_is_written_without_control_characters(
+    runner, tmp_path, geolens, control
+):
+    url = f"https://gis{control}c.example.net/arcgis/rest/services/P/FeatureServer"
+    plan_file = _write_plan(tmp_path, {A1: url})
+    FakeImport(geolens, [_layer(0, "Parcels")])
+
+    _migrate(runner, plan_file, "--only", A1, "--token", secrets.token_urlsafe(16))
+
+    error = _state(plan_file)["items"][A1]["error"]
+    assert error.startswith("the service host 'gis\\")
+    assert error.isprintable()
+
+
+def test_a_failed_layer_title_is_printed_without_control_characters(
+    runner, plan_file, geolens
+):
+    owners = "Propriétaires 地块\x1b[2J"
+    service = FakeImport(geolens, [_layer(0, "Parcels"), _layer(1, owners)])
+    service.job_errors[owners] = "boom"
+
+    result = runner.invoke(app, ["arcgis", "migrate", str(plan_file), "--only", A2])
+
+    assert result.exit_code == 1
+    assert r"Propriétaires 地块\x1b[2J: " in result.output
+    assert "\x1b" not in result.output
 
 
 def test_a_named_federated_host_receives_the_token(runner, tmp_path, geolens):

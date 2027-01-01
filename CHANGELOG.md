@@ -1605,6 +1605,19 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
 - Crafted form data sent to the sign-in or upload routes could keep an API
   process busy before GeoLens checked who sent it. python-multipart 0.0.36
   fixes this (CVE-2026-149228).
+- The curl and Python examples on a dataset's Access tab, and a command that
+  `geolens arcgis migrate` suggests, could contain a command hidden in an
+  address by someone allowed to edit the dataset or the ArcGIS item. They now
+  write the address safely. The curl example also sends one request when the
+  address contains a range such as `[1-100]`.
+- Distribution addresses and the DuckDB example are copied without control
+  characters such as line breaks. The API now answers 422 to a new or changed
+  distribution address that contains one.
+- Titles, file names and messages could change what the terminal shows when
+  the `geolens` CLI printed them. The CLI now prints control characters and
+  characters that reorder text as escapes such as `\x1b`, and its tables and
+  progress lines show formatting tags as plain text. `--json` output is
+  unchanged.
 
 ## [1.37.0] - 2026-12-12
 

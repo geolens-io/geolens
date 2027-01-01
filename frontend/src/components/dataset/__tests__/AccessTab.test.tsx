@@ -281,6 +281,73 @@ describe('AccessTab', () => {
     expect(screen.getByRole('region', { name: 'Python code example' })).toHaveTextContent(`url = "${address}&limit=5000"`);
   });
 
+  it.each([
+    ['in the path', `https://other.example.com/it's/$(date)/"a"/items`],
+    ['in the host', `https://a"b'$(date).example.com/items`],
+    ['in an address the browser rejects', `https://a^b.example.com/"x"\\'$(date)/items`],
+  ])('keeps an OGC address with quotes and a $ %s one literal in the snippets', (_label, url) => {
+    mockUseDistributions.mockReturnValue({
+      data: { distributions: [{ id: 'dist-ogc', distribution_type: 'ogc_features', url }], total: 1 },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset()} />);
+    const example = (client: string) => screen.getByRole('region', { name: `${client} code example` }).textContent ?? '';
+
+    const curl = example('curl').split('\n').at(-1);
+    expect(curl).toMatch(/^curl "[^"$`\\!]*"$/);
+    expect(curl).toContain('%24(date)');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Python' }));
+    const literal = /^url = (.*)$/m.exec(example('Python'))?.[1] ?? '';
+    expect(literal).toMatch(/^"(?:[^"\\]|\\.)*"$/);
+    expect(JSON.parse(literal)).toMatch(/^https:.*\$\(date\).*limit=5000$/);
+  });
+
+  it.each([
+    ['/&calc&/a|b/items', '/&calc&/a%7Cb/items?limit=10'],
+    ['/%PATH%/<a>^{b}!`c`/items', '/%25PATH%25/%3Ca%3E%5E%7Bb%7D%21%60c%60/items?limit=10'],
+    ['/%DB_PASSWORD%/items', '/%DB%5FPASSWORD%25/items?limit=10'],
+    ['/%DATE%/items', '/%DA%54E%25/items?limit=10'],
+    ['/%CDa/%cdZ/items', '/%CDa/%cdZ/items?limit=10'],
+    ['/%CDndice%20b/items', '/%CDn%64ice%20b/items?limit=10'],
+    ['/%CDN_API_KEY%41/items', '/%CDN%5FAPI_KEY%41/items?limit=10'],
+    ['/%E2%82%ACCESS_TOKEN%41/items', '/%E2%82%AC%43ESS_TOKEN%41/items?limit=10'],
+    ['/caf\u00e9/a%20b%2Fc/items?bbox=1.5,-2,3,4&f=json', '/caf%C3%A9/a%20b%2Fc/items?bbox=1.5%2C-2%2C3%2C4&f=json&limit=10'],
+  ])('writes the curl address for %s in double quotes with nothing a shell expands', (path, printed) => {
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [{ id: 'dist-ogc', distribution_type: 'ogc_features', url: `https://[2001:db8::1]${path}` }],
+        total: 1,
+      },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset()} />);
+
+    const curl = screen.getByRole('region', { name: 'curl code example' }).textContent?.split('\n').at(-1);
+    expect(curl).toBe(`curl "https://[2001:db8::1]${printed}"`);
+  });
+
+  it.each([
+    ['https://other.example.com/[1-5]/items', 'https://other.example.com/%5B1-5%5D/items?limit=10'],
+    ['https://other.example.com/{a,b}/items?x=[1-5]&y={a,b}', 'https://other.example.com/%7Ba,b%7D/items?x=%5B1-5%5D&y=%7Ba%2Cb%7D&limit=10'],
+    ['https://a[1-5].example.com/items', 'https://a%5B1-5%5D.example.com/items?limit=10'],
+    ['https://[1-5]/{a,b}', 'https://%5B1-5%5D/%7Ba,b%7D?limit=10'],
+    ['http://[::1]:8080/[1-5]/items', 'http://[::1]:8080/%5B1-5%5D/items?limit=10'],
+    ['http://reader@[::1]:8080/items', 'http://reader@[::1]:8080/items?limit=10'],
+    ['/collections/[1-5]/items', 'https://catalog.example.com/api/collections/%5B1-5%5D/items?limit=10'],
+  ])('shows and copies one curl request for %s', async (url, printed) => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    mockUseDistributions.mockReturnValue({
+      data: { distributions: [{ id: 'dist-ogc', distribution_type: 'ogc_features', url }], total: 1 },
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<AccessTab dataset={makeDataset()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const code: string = writeText.mock.calls[0][0];
+    expect(code.split('\n').at(-1)).toBe(`curl "${printed}"`);
+    expect(screen.getByRole('region', { name: 'curl code example' }).textContent).toBe(code);
+  });
+
   it('renders a distribution-backed OGC snippet and no duplicate export picker for table datasets', () => {
     render(<AccessTab dataset={makeDataset()} />);
 

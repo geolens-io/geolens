@@ -131,6 +131,33 @@ function withLimit(ogcFeaturesUrl: string, limit: number): string {
   }
 }
 
+/**
+ * A URL as one word in sh, PowerShell and the Windows command prompt, which
+ * knows only double quotes. What they expand inside those is percent-encoded.
+ * The command prompt replaces %NAME% with a variable, and a name can begin like
+ * an escape. So the character after an escape that begins with a letter is
+ * encoded too, which ends the name there. After %CD that would spell %CD%, the
+ * current folder, so the next character stays and the one after it is encoded.
+ * The command prompt can't escape a %, so some names still work: %CD% and other
+ * names of two hex digits, %CD and one more character, and names that begin with
+ * a digit. An address with %CD! gives %CD%21, since bash needs the ! encoded.
+ * Brackets and braces are encoded because curl sends a request for each value
+ * of [1-100] or {a,b}. Only the brackets of an IPv6 host stay.
+ */
+function shellUrl(url: string): string {
+  const ipv6Origin = /^[a-z][a-z\d+.-]*:\/\/(?:[^/?#@[\]]*@)?\[[\da-f:.]+\](?=[:/?#]|$)/i.exec(url)?.[0] ?? '';
+  const plain = url
+    .replace(/%(?![0-9A-Fa-f]{2})|[^\w\-.~:/?#@&=+,;()*%']/gu, (c, at: number) => {
+      if ((c === '[' || c === ']') && at < ipv6Origin.length) return c;
+      return c === '!' ? '%21' : encodeURIComponent(c);
+    })
+    .replace(
+      /(%CD[\w\-.~]|%(?!CD)[A-F][\dA-F])([\w\-.~])/gi,
+      (_, escape: string, c: string) => `${escape}%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  return `"${plain}"`;
+}
+
 /** Whether an address is on this GeoLens server. A key never belongs in a request to another one. */
 function isOnThisServer(address: string, apiBaseUrl: string): boolean {
   try {
@@ -147,13 +174,14 @@ function isOnThisServer(address: string, apiBaseUrl: string): boolean {
  * features and truncates the decimals that come later.
  */
 function buildPythonSnippet(ogcFeaturesUrl: string, needsKey: boolean): string {
+  // A JSON string is also a Python string literal.
   return `import json
 from urllib.request import Request, urlopen
 
 import geopandas as gpd
 
 # Loads every feature, 5,000 at a time
-url = "${withLimit(ogcFeaturesUrl, 5000)}"
+url = ${JSON.stringify(withLimit(ogcFeaturesUrl, 5000))}
 headers = {${needsKey ? '"X-Api-Key": "YOUR_API_KEY"' : ''}}
 features = []
 while url:
@@ -169,7 +197,7 @@ gdf = (
 gdf.head()`;
 }
 
-const PYTHON_TOKENS = /(#.*|"[^"\n]*"|\b(?:import|from|as|while|for|in|if|else|None)\b)/;
+const PYTHON_TOKENS = /(#.*|"(?:[^"\\\n]|\\.)*"|\b(?:import|from|as|while|for|in|if|else|None)\b)/;
 
 function highlightPython(code: string): React.ReactNode {
   // A split on one capture group puts the matches at the odd positions.
@@ -208,7 +236,7 @@ function ApiSnippet({
   const pythonSnippet = buildPythonSnippet(ogcFeaturesUrl, itemsNeedKey);
 
   const plainText: Record<SnippetTab, string> = {
-    curl: `# Fetch the first 10 features as GeoJSON\ncurl ${curlKey}"${curlUrl}"`,
+    curl: `# Fetch the first 10 features as GeoJSON\ncurl ${curlKey}${shellUrl(curlUrl)}`,
     python: pythonSnippet,
     qgis: `# In QGIS: Browser panel → WFS / OGC API → New Connection\n\nURL:        ${apiBaseUrl}\nCollection: ${collectionId}\nCRS:        EPSG:${srid}`,
   };
@@ -217,7 +245,7 @@ function ApiSnippet({
     curl: (
       <>
         <span className={SYN.com}>{'# Fetch the first 10 features as GeoJSON'}</span>{'\n'}
-        curl {curlKey}<span className={SYN.str}>{`"${curlUrl}"`}</span>
+        curl {curlKey}<span className={SYN.str}>{shellUrl(curlUrl)}</span>
       </>
     ),
     python: highlightPython(pythonSnippet),

@@ -1767,7 +1767,7 @@ def _emit(fmt: _output.Formatter, opts: InventoryOptions, report: dict) -> None:
     elif opts.json_mode:
         fmt.json(report)
     else:
-        sys.stdout.write(markdown)
+        sys.stdout.write(_output.escape_controls(markdown))
         sys.stdout.flush()
 
 

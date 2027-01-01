@@ -17,6 +17,36 @@ from typing import Any
 import typer
 from rich.console import Console
 from rich.markup import escape
+from rich.text import Text
+
+_CONTROLS = {
+    code: f"\\x{code:02x}"
+    for code in (*range(0x20), *range(0x7F, 0xA0))
+    if chr(code) not in "\n\t"
+} | {
+    # Line separators and the characters that reorder the text around them.
+    code: f"\\u{code:04x}"
+    for code in (*range(0x2028, 0x202F), *range(0x2066, 0x206A))
+}
+
+
+def escape_controls(text: str) -> str:
+    """*text* with each control character but newline and tab, and each
+    character that reorders text, written as an escape such as ``\\x1b``, so a
+    title from a server can't drive the terminal or disguise itself.
+
+    ``Formatter`` and its consoles do this for strings. Call it for text that
+    reaches the terminal another way: a rich ``Text``, a progress description,
+    a prompt or a direct write.
+    """
+    return text.translate(_CONTROLS)
+
+
+class _Console(Console):
+    def render_str(self, text: str, **kwargs: Any) -> Text:
+        # Rich passes every string it prints or measures through here, table
+        # cells and titles included, so column widths fit the escaped text.
+        return super().render_str(escape_controls(text), **kwargs)
 
 
 @dataclass
@@ -34,11 +64,11 @@ class Formatter:
         # time, so redirect_stderr() around SDK calls (manifest apply
         # suppressing server detail that may carry a share link) also
         # suppresses errors reported through this formatter.
-        self._stdout = Console(
+        self._stdout = _Console(
             no_color=no_color,
             force_terminal=False if self.json_mode else None,
         )
-        self._stderr = Console(
+        self._stderr = _Console(
             no_color=no_color,
             stderr=True,
             force_terminal=False if self.json_mode else None,

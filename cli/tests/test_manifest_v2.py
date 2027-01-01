@@ -2336,6 +2336,21 @@ def test_ctrl_c_during_uploads_cancels_the_ones_made_and_reraises(
     assert cancels == [JOB_ID]
 
 
+def test_upload_progress_prints_markup_in_a_file_name_as_text(
+    monkeypatch, capsys
+) -> None:
+    name = "[link=h]roads[b].geojson"
+    monkeypatch.setattr(
+        "geolens_cli.manifest_upload.upload_local_sources",
+        lambda *args, on_progress, **kwargs: on_progress(1, 1, Path(name)) or {},
+    )
+    state = SimpleNamespace(json_mode=False, output=SimpleNamespace(is_tty=True))
+
+    _upload_manifest_sources(state, SimpleNamespace(client=object()), {}, [], [], {})
+
+    assert f"Uploading {name} (1/1)" in capsys.readouterr().out
+
+
 def test_const_advice_is_about_the_failing_field() -> None:
     bad_fallback = _v2_document(public_fallback="public")
     bad_version = _v2_document(manifest_version="3")

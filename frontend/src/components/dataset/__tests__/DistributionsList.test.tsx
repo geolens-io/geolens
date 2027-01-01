@@ -137,6 +137,39 @@ describe('DistributionsList', () => {
     );
   });
 
+  it.each([
+    ['absolute', 'https://h.example/it\u0085ems\n\x1b\x03\r', 'https://h.example/items'],
+    ['absolute after a line break', '\nhttps://h.example/items', 'https://h.example/items'],
+    ['relative', '/collections/1\n/items', 'https://catalog.example.com/api/collections/1/items'],
+  ])('drops control characters from an address that is %s', (_label, url, expected) => {
+    expect(resolveDistributionUrl(url, 'https://catalog.example.com/api')).toBe(expected);
+  });
+
+  it.each(['\n', '\x1b', '\x03'])('copies an address stored with %j as one line without it', async (control) => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    mockUseDistributions.mockReturnValue({
+      data: {
+        distributions: [{
+          ...DISTRIBUTIONS_WITH_MANUAL_ROW[0],
+          id: 'ogc-1',
+          auto_generated: false,
+          distribution_type: 'ogc_features',
+          format: 'GeoJSON',
+          title: 'Parcels',
+          url: `https://h.example/items${control}next${control}`,
+        }],
+        total: 1,
+      },
+      isLoading: false,
+    } as unknown as ReturnType<typeof useDistributions>);
+    render(<DistributionsList recordId="record-1" />);
+
+    await user.click(screen.getByRole('button', { name: /copy/i }));
+
+    expect(writeText).toHaveBeenCalledWith('https://h.example/itemsnext');
+  });
+
   it('renders api, tile, and fallback sections from normalized backend types', () => {
     mockUseDistributions.mockReturnValue({
       data: {
@@ -315,6 +348,7 @@ describe('DistributionsList', () => {
     it.each([
       ['with the dataset title', 'Manhattan Building Heights', /FROM 'Manhattan Building Heights\.parquet'/],
       ['with the row title when no dataset title is given', undefined, /FROM 'GeoParquet Download\.parquet'/],
+      ['without the control characters of a title', "a\x03\n.shell 'id'\n", /FROM 'a\.shell ''id''\.parquet'/],
     ])('offers a DuckDB snippet for the GeoParquet download %s', (_name, datasetTitle, expected) => {
       mockUseDistributions.mockReturnValue({
         data: {

@@ -15,6 +15,7 @@ import sys
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -236,6 +237,21 @@ def test_an_export_is_downloaded_checked_and_deleted_on_the_server(
     assert server.starts == [{"selection": [DATASET], "include_originals": True}]
     assert server.estimates == []
     assert server.deleted == 1
+
+
+def test_progress_prints_markup_in_a_step_as_text(monkeypatch, capsys):
+    step = "x[/b][link=https://example.invalid]y"
+    states = iter(
+        [{"status": "running", "job": {"current_step": step}}, {"status": "ready"}]
+    )
+    monkeypatch.setattr(workspace_export, "_status", lambda *args: (200, next(states)))
+    monkeypatch.setenv("COLUMNS", "200")
+    out = SimpleNamespace(quiet=False, json_mode=False, is_tty=True)
+
+    with workspace_export._progress(out) as describe:
+        workspace_export._wait(None, "e1", describe, lambda _: None, lambda: 0.0)
+
+    assert f"Export e1: running, {step}" in capsys.readouterr().out
 
 
 def test_keep_on_server_and_no_originals(runner, server, tmp_path):
@@ -1623,6 +1639,7 @@ def test_second_process_cannot_resume_while_range_in_flight(runner, server, tmp_
                 """
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from geolens_cli.workspace_export import Request, Stop, run_export
 try:
     run_export(sdk=lambda: sys.exit(99), instance=sys.argv[1], out=None,

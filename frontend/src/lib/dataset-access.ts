@@ -125,7 +125,9 @@ export function appOriginUrl(path: string): string {
   return isAbsoluteUrl(path) ? path : `${window.location.origin}${path}`;
 }
 
-export function resolveDistributionUrl(url: string, publicApiBaseUrl: string | null | undefined): string {
+export function resolveDistributionUrl(storedUrl: string, publicApiBaseUrl: string | null | undefined): string {
+  // People paste the result into a terminal, where a line break runs what precedes it.
+  const url = storedUrl.replace(/\p{Cc}/gu, '');
   if (!url) {
     return url;
   }

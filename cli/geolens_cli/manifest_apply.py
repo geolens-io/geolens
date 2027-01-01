@@ -30,6 +30,7 @@ from ._sdk_helpers import (
     long_request_timeout,
     may_have_started_work,
 )
+from .output import escape_controls
 
 APPLY_ENDPOINT = "/ingest/manifest/apply"
 _COUNT_KEYS = ("create", "update", "skip", "blocked", "error")
@@ -1067,7 +1068,7 @@ def render_apply_summary(
                 continue
             table.add_row(
                 *(
-                    Text(cell)
+                    Text(escape_controls(cell))
                     for cell in (
                         _cell(result, "dataset_key"),
                         _cell(result, "action"),
@@ -1152,7 +1153,7 @@ def _render_map_results(console: Console, response: Mapping[str, Any]) -> None:
     for item in maps:
         table.add_row(
             *(
-                Text(_cell(item, key))
+                Text(escape_controls(_cell(item, key)))
                 for key in ("map_key", "action", "map_id", "visibility", "styling")
             )
         )

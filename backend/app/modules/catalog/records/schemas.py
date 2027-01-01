@@ -1,5 +1,6 @@
 """Pydantic schemas for record sub-resources."""
 
+import unicodedata
 import uuid
 from typing import Annotated, Any, Literal
 
@@ -182,6 +183,15 @@ DistributionInput = Annotated[
 ]
 
 
+def _check_distribution_url(value: str) -> None:
+    """Raise unless *value* is an HTTP(S) URL without control characters."""
+    # HttpUrl drops these while parsing, but the value is stored as sent and
+    # people copy it into a terminal.
+    if any(unicodedata.category(char) == "Cc" for char in value):
+        raise ValueError("url must not contain control characters")
+    HttpUrl(value)
+
+
 class DistributionCreate(BaseModel):
     distribution_type: DistributionInput
     format: str = Field(
@@ -194,7 +204,7 @@ class DistributionCreate(BaseModel):
     @classmethod
     def _validate_url(cls, v: str) -> str:
         """Validate HTTP/HTTPS URL format. Returns str so downstream code is unchanged."""
-        HttpUrl(v)
+        _check_distribution_url(v)
         return v
 
     title: str | None = Field(default=None, max_length=500)
@@ -236,7 +246,7 @@ class DistributionUpdate(BaseModel):
         # or file:// strings could re-enter the DCAT/STAC feeds as
         # accessURL/downloadURL.
         if v is not None:
-            HttpUrl(v)
+            _check_distribution_url(v)
         return v
 
     @field_validator("title", "description", mode="before")
