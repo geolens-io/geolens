@@ -657,7 +657,8 @@ why:
 
 - `role`: the role is missing or the login can't switch to it.
 - `select`: the role has no `SELECT` on the table, or on a table that a
-  `security_invoker` view reads.
+  `security_invoker` view reads, or no `USAGE` on the `data` schema. An external
+  database where the role script was never run can lack the latter.
 - `row_security`: row-level security applies to the role there and could hide
   rows from the file.
 - `temporary`: for a KML or KMZ export, the role can't create temporary views in
