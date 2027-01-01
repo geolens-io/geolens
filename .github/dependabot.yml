@@ -44,6 +44,11 @@ updates:
       # comment on the pin in pyproject.toml.
       - dependency-name: "sqlglot"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      # authlib 1.10 refuses Microsoft multitenant and Azure AD B2C sign-in unless
+      # GeoLens passes the issuer it expects. Remove this entry with the pin in
+      # pyproject.toml.
+      - dependency-name: "authlib"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # --- Frontend React app (npm) ---
   - package-ecosystem: "npm"
@@ -108,6 +113,11 @@ updates:
       sdk-minor-patch:
         update-types: ["minor", "patch"]
         patterns: ["*"]
+    ignore:
+      # TypeScript 7 changed the compiler API and crashes @hey-api/openapi-ts, which
+      # generates this SDK. Remove this entry when the generator supports it.
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   # --- GitHub Actions ---
   - package-ecosystem: "github-actions"

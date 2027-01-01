@@ -14,6 +14,8 @@ import httpx
 import httpx2
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from jwt.algorithms import RSAAlgorithm
 from sqlalchemy import select, update
 
 from app.modules.auth.cookies import sso_exchange_cookie_name
@@ -539,20 +541,17 @@ class GitHubStandIn:
         return 200, {"access_token": token, "token_type": "bearer"}
 
 
-@pytest.fixture
-def github(monkeypatch) -> GitHubStandIn:
-    """Answer the app's outbound sign-in requests from a stand-in GitHub.
+def _answer_outbound_requests(monkeypatch, respond) -> None:
+    """Answer the app's outbound sign-in requests with *respond*.
 
-    Its hostname doesn't resolve, so the address check on the provider row is
-    stubbed too; ``test_oauth_destination_security.py`` covers that check.
+    A stand-in's hostname doesn't resolve, so the address check on the provider
+    is stubbed too; ``test_oauth_destination_security.py`` covers that check.
     """
     from app.modules.auth.oauth import service as oauth_service
 
-    idp = GitHubStandIn()
-
     def transport(http):
         def handle(request):
-            status, body = idp.respond(request)
+            status, body = respond(request)
             return http.Response(status, json=body)
 
         return http.MockTransport(handle)
@@ -567,6 +566,12 @@ def github(monkeypatch) -> GitHubStandIn:
         "get_uncached",
         AsyncMock(return_value=True),
     )
+
+
+@pytest.fixture
+def github(monkeypatch) -> GitHubStandIn:
+    idp = GitHubStandIn()
+    _answer_outbound_requests(monkeypatch, idp.respond)
     return idp
 
 
@@ -700,3 +705,244 @@ async def test_github_sign_in_leaves_another_github_provider_and_its_links_alone
     assert user_id != viewer_id
     assert await stored() == before
     assert [len(rows) for rows in before] == [1, 1, 1]
+
+
+class OidcStandIn:
+    """An OpenID provider whose discovery document names *issuer*.
+
+    It signs the ID token each code buys with the key its document points at.
+    """
+
+    KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    BASE = "https://idp.example"
+
+    def __init__(self, discovery_url: str, issuer: str):
+        self.discovery_url = discovery_url
+        self.issuer = issuer
+        self.client_id = str(uuid.uuid4())
+        self._id_tokens: dict[str, str] = {}
+
+    def authorize(self, url: str, claims: dict) -> str:
+        """Sign someone in with *claims*; return the callback's query string."""
+        assert url.startswith(f"{self.BASE}/authorize?"), url
+        query = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        now = datetime.now(UTC)
+        code = secrets.token_urlsafe(16)
+        self._id_tokens[code] = jwt.encode(
+            {
+                "aud": self.client_id,
+                "iat": now,
+                "exp": now + timedelta(minutes=5),
+                "nonce": query["nonce"],
+                "email_verified": True,
+                **claims,
+            },
+            self.KEY,
+            algorithm="RS256",
+            headers={"kid": "k1"},
+        )
+        return urlencode({"code": code, "state": query["state"]})
+
+    def respond(self, request) -> tuple[int, object]:
+        route = (request.method, str(request.url))
+        if route == ("GET", self.discovery_url):
+            return 200, {
+                "issuer": self.issuer,
+                "authorization_endpoint": f"{self.BASE}/authorize",
+                "token_endpoint": f"{self.BASE}/token",
+                "jwks_uri": f"{self.BASE}/keys",
+                "id_token_signing_alg_values_supported": ["RS256"],
+            }
+        if route == ("GET", f"{self.BASE}/keys"):
+            key = RSAAlgorithm.to_jwk(self.KEY.public_key(), as_dict=True)
+            return 200, {"keys": [{**key, "kid": "k1", "use": "sig", "alg": "RS256"}]}
+        if route == ("POST", f"{self.BASE}/token"):
+            code = parse_qs(request.content.decode())["code"][0]
+            return 200, {
+                "access_token": secrets.token_urlsafe(32),
+                "token_type": "Bearer",
+                "id_token": self._id_tokens.pop(code),
+            }
+        return 404, {}
+
+
+MICROSOFT = "https://login.microsoftonline.com"
+TENANT = "aaaabbbb-0000-cccc-1111-dddd2222eeee"
+OTHER_TENANT = "bbbbcccc-1111-dddd-2222-eeee3333ffff"
+# The tenant Microsoft signs personal accounts in from.
+PERSONAL_ACCOUNTS = "9188040d-6c67-4c5b-b112-36a304b66dad"
+B2C = "https://contoso.b2clogin.com"
+
+# Provider type, issuer base of the discovery URL, issuer in the document, and
+# issuer in the ID token. Only the last two rows have an issuer that matches
+# the discovery URL.
+OIDC_PROVIDERS = {
+    "microsoft common": (
+        "microsoft",
+        f"{MICROSOFT}/common/v2.0",
+        f"{MICROSOFT}/{{tenantid}}/v2.0",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+    ),
+    "microsoft organizations": (
+        "microsoft",
+        f"{MICROSOFT}/organizations/v2.0",
+        f"{MICROSOFT}/{{tenantid}}/v2.0",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+    ),
+    "microsoft consumers": (
+        "microsoft",
+        f"{MICROSOFT}/consumers/v2.0",
+        f"{MICROSOFT}/{PERSONAL_ACCOUNTS}/v2.0",
+        f"{MICROSOFT}/{PERSONAL_ACCOUNTS}/v2.0",
+    ),
+    "microsoft tenant domain": (
+        "microsoft",
+        f"{MICROSOFT}/contoso.onmicrosoft.com/v2.0",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+    ),
+    "azure b2c": (
+        "oidc",
+        f"{B2C}/contoso.onmicrosoft.com/b2c_1_signupsignin1/v2.0",
+        f"{B2C}/{TENANT}/v2.0/",
+        f"{B2C}/{TENANT}/v2.0/",
+    ),
+    "microsoft tenant id": (
+        "microsoft",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+        f"{MICROSOFT}/{TENANT}/v2.0",
+    ),
+    "generic": (
+        "oidc",
+        "https://idp.example/realms/gis",
+        "https://idp.example/realms/gis",
+        "https://idp.example/realms/gis",
+    ),
+}
+
+
+@pytest.fixture
+def oidc_sign_in(browser, monkeypatch, test_db_session, same_origin_urls):
+    """Return ``start(name)``, giving a callable that signs in with the given claims.
+
+    It runs login and callback over HTTP with only the provider's own answers
+    faked, and returns the callback's response with the nonce it started with.
+    """
+
+    async def start(name: str):
+        provider_type, base, document_issuer, token_issuer = OIDC_PROVIDERS[name]
+        idp = OidcStandIn(f"{base}/.well-known/openid-configuration", document_issuer)
+        _answer_outbound_requests(monkeypatch, idp.respond)
+        provider = await create_provider(
+            test_db_session,
+            OAuthProviderCreate(
+                slug=f"oidc-{uuid.uuid4().hex[:8]}",
+                display_name=name,
+                provider_type=provider_type,
+                client_id=idp.client_id,
+                client_secret=secrets.token_urlsafe(32),
+                discovery_url=idp.discovery_url,
+            ),
+        )
+        await test_db_session.commit()
+        path = f"/auth/oauth/{provider.slug}"
+
+        async def sign_in(**claims):
+            identity = {
+                "iss": token_issuer,
+                "tid": token_issuer.split("/")[3],
+                "sub": secrets.token_hex(8),
+                "email": f"{secrets.token_hex(6)}@example.com",
+            } | claims
+            nonce = secrets.token_urlsafe(32)
+            started = await browser.request(
+                "GET", f"{path}/login?nonce={nonce}", follow_redirects=False
+            )
+            assert started.status_code == 302, started.text
+            query = idp.authorize(started.headers["location"], identity)
+            response = await browser.request(
+                "GET", f"{path}/callback?{query}", follow_redirects=False
+            )
+            return response, nonce
+
+        return sign_in
+
+    return start
+
+
+async def _signed_in_user(browser, sign_in, **claims) -> uuid.UUID:
+    response, nonce = await sign_in(**claims)
+    session = await browser.exchange(_code(response), nonce=nonce)
+    assert session.status_code == 200, session.text
+    return _subject(session.json()["access_token"])
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", OIDC_PROVIDERS)
+async def test_oidc_sign_in_works_whatever_form_the_issuer_takes(
+    browser, oidc_sign_in, name
+):
+    sign_in = await oidc_sign_in(name)
+
+    user_id = await _signed_in_user(browser, sign_in, sub="same-person")
+
+    assert await _signed_in_user(browser, sign_in, sub="same-person") == user_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", OIDC_PROVIDERS)
+@pytest.mark.parametrize("flaw", ["wrong audience", "expired", "unrelated issuer"])
+async def test_oidc_sign_in_refuses_a_token_not_meant_for_it(
+    oidc_sign_in, test_db_session, name, flaw
+):
+    claims = {
+        "wrong audience": {"aud": "another-client"},
+        "expired": {"exp": datetime.now(UTC) - timedelta(hours=1)},
+        "unrelated issuer": {"iss": "https://elsewhere.example"},
+    }[flaw]
+    sign_in = await oidc_sign_in(name)
+
+    await _assert_refused(test_db_session, sign_in, **claims)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["microsoft tenant domain", "microsoft tenant id"])
+async def test_a_provider_for_one_tenant_refuses_another_tenants_token(
+    oidc_sign_in, test_db_session, name
+):
+    sign_in = await oidc_sign_in(name)
+
+    await _assert_refused(
+        test_db_session,
+        sign_in,
+        iss=f"{MICROSOFT}/{OTHER_TENANT}/v2.0",
+        tid=OTHER_TENANT,
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("name", ["microsoft common", "microsoft organizations"])
+async def test_a_multitenant_provider_accepts_any_tenant_and_keeps_them_apart(
+    browser, oidc_sign_in, test_db_session, name
+):
+    """The same ``sub`` in two tenants is two people; ``iss`` must agree with ``tid``."""
+    sign_in = await oidc_sign_in(name)
+    other = {"iss": f"{MICROSOFT}/{OTHER_TENANT}/v2.0", "sub": "shared"}
+
+    first = await _signed_in_user(browser, sign_in, sub="shared")
+    second = await _signed_in_user(browser, sign_in, **other, tid=OTHER_TENANT)
+
+    assert first != second
+    await _assert_refused(test_db_session, sign_in, **other, tid=TENANT)
+
+
+async def _assert_refused(db, sign_in, **claims) -> None:
+    email = f"refused-{secrets.token_hex(6)}@example.com"
+
+    response, _ = await sign_in(**claims, email=email)
+
+    assert response.status_code == 302, response.text
+    fragment = parse_qs(urlsplit(response.headers["location"]).fragment)
+    assert fragment["error"] == ["oauth_failed"]
+    assert await _rows(db, User, User.email == email) == []
