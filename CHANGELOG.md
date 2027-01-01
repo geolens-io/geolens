@@ -41,6 +41,10 @@ and releases use semantic versioning.
   stored as null and the other components share its weight, as for table
   datasets. Refresh the score to compute it again under the longer limit.
 
+- **The publishing reference now covers RustGIS.** In `publish_loss_kinds.json` and the CLI
+  copy, `used_by` now names RustGIS for all 12 types of loss it can report, including a
+  change of basemap.
+
 ## [1.38.0] - 2027-01-01
 
 The catalog's **Needs attention** filter shows missing sources and failed
