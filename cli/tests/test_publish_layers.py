@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from http import HTTPStatus
 from unittest.mock import MagicMock
 
@@ -114,6 +115,22 @@ def test_the_chosen_layer_is_committed(publish) -> None:
 
     assert result.exit_code == 0, result.output
     assert [body["layer_name"] for body in commits] == ["stops"]
+
+
+def test_upload_progress_prints_markup_in_a_job_id_as_text(
+    publish, monkeypatch
+) -> None:
+    run, _ = publish
+    job_id = "x[/b][link=https://example.invalid]y"
+    upload = _ok_upload()
+    upload.parsed.job_id = job_id
+    monkeypatch.setattr(sys.modules[__name__], "_ok_upload", lambda: upload)
+    monkeypatch.setattr("geolens_cli.output.Formatter.is_tty", True)
+    monkeypatch.setenv("COLUMNS", "200")
+
+    result = run(_vector_preview(None))
+
+    assert f"Uploaded (job_id={job_id})" in result.output
 
 
 def test_one_layer_needs_no_choice(publish) -> None:

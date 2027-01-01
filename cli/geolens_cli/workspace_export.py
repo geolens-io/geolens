@@ -1002,7 +1002,9 @@ def _wait(
                 "run the same command again to follow it.",
             )
         step = (state.get("job") or {}).get("current_step")
-        describe(f"Export {export_id}: {status}{f', {clean(step)}' if step else ''}")
+        describe(
+            escape(f"Export {export_id}: {status}{f', {clean(step)}' if step else ''}")
+        )
         sleep(POLL_INTERVAL_SECONDS)
 
 

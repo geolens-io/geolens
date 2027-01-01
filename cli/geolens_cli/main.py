@@ -1736,7 +1736,8 @@ def publish(
             state.output.error("Upload did not return a job_id; cannot proceed.")
             raise typer.Exit(EXIT_GENERIC)
         progress.update(
-            t1, description=_output.escape_controls(f"Uploaded (job_id={job_id})")
+            t1,
+            description=escape(_output.escape_controls(f"Uploaded (job_id={job_id})")),
         )
 
         # Stage 2: preview. The backend runs run_ogrinfo_preview() here, bounded by
