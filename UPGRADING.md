@@ -56,7 +56,9 @@ Afterwards:
 2. Once all API instances are upgraded, [review each paused retention
    rule](#review-paused-row-retention). Check the date column and expired
    row count. Resume only rules whose deletions you intend.
-3. Check scripts that use the CLI. Before resuming scheduled publishes,
+3. Check scripts that use the CLI: their
+   [saved addresses and credentials](#upgrading-to-138) and how they
+   [handle retries](#check-cli-retries). Before resuming scheduled publishes,
    [run each version 2 manifest with `dry_run`](#upgrading-to-138) and review
    the sharing changes. `A057` flags datasets that more people could open.
 4. If you run your own PostgreSQL, [turn JIT off](#upgrading-to-138) for the
@@ -64,6 +66,9 @@ Afterwards:
 5. If the next backup fails, look at two [1.38 checks](#upgrading-to-138):
    off-site backups need `s3:GetObject`, and an install that moved all its files
    to a bucket has to confirm that the local volume is empty.
+6. Check scripts that import files. A file with several layers can
+   [need a layer name](#name-the-layer-when-importing-multi-layer-files),
+   and a zipped Shapefile needs its `.shx` and `.dbf` files.
 
 ## Which install do you have?
 
@@ -382,6 +387,10 @@ Before every attempt,
 [check the inactive profile](RUNBOOK.md#back-up-an-external-database)
 with the same Compose files and shell the helper will use.
 
+If `docker compose config --services` lists `db`, the helper still updates
+it. If your override removes `db` or puts it in an inactive profile, the
+helper leaves it alone. You still need your own backup.
+
 The API also migrates `DATABASE_URL_OVERRIDE` on startup unless
 `GEOLENS_API_RUN_MIGRATIONS=false` or `GEOLENS_RUNTIME_DB_ROLE` is set.
 When both run migrations, the helper refuses different database names.
@@ -485,11 +494,18 @@ version can still overwrite a newer edit, reset field metadata or delete a
 feature or column. An API instance older than 1.38 ignores the version and
 reports success, so pause competing edits until every instance is upgraded.
 
-In QGIS, agree on one editor per feature and add the layer again before
-starting work. **Sync selected GeoLens layer edits** in the 0.2.2 plugin
-doesn't send a feature version. If two people change the same field, the
-last sync wins. Deleting a feature can also erase a colleague's newer edit
-without warning.
+**QGIS edits.** Pause **Sync selected GeoLens layer edits** before an upgrade
+or rollback. Export local edits to a separate file before closing QGIS or
+reloading a layer. Once every API instance runs the target version, add the
+layer again and compare your saved edits with the current features before
+you resume Sync.
+
+For conflict checks to work, every API instance must run GeoLens 1.38 or
+later and the plugin must send the version it loaded for each feature.
+Plugin 0.2.2 omits that version. If you use that plugin or an older API,
+assign one editor per feature and add the layer again before you start
+editing. Without a version check, the last sync wins and a deletion can
+erase a colleague's newer edit without warning.
 
 **Dataset and story sharing.** Pause changes to group access and story
 details until all API instances run 1.38. Upgrade the API before serving
@@ -581,6 +597,55 @@ same addresses in `GEOLENS_INSTANCE`. The CLI now reads `config.toml` and a
 `refresh --auth-file` as UTF-8, so save a file in another encoding, such as
 Windows ANSI, again as UTF-8. Check scripts and saved logins.
 
+`POST /api/query/` and the MCP `query` tool refuse some SQL they used to run, with
+a 422 that says why. Check saved queries and scripts for these:
+
+- A cast to anything but the common types of PostgreSQL, PostGIS and pgvector, such
+  as an enum or `"char"`, and any other type name before a text (`regtype '...'`).
+  Compare the column as text: `status::text = 'open'`. Write an array type as `text[]`,
+  not `_text`.
+- A named argument written with `:=`, such as `make_interval(days := 5)`. Write
+  `make_interval(days => 5)`.
+- An operator written as `OPERATOR(...)`, such as `a OPERATOR(pg_catalog.+) b`. Write
+  `a + b`.
+- A table written with the database name, such as `geolens.data.roads`. Write
+  `data.roads`.
+- `JSON_VALUE(...)`. Read the value with `->>`, such as `properties->>'name'`.
+- A function call in `FROM`. Call it in the `SELECT` list or in a subquery.
+- A field read from an expression, such as `(a_row).name`. Read the column from its
+  table or alias.
+- A column written with a schema other than `data`, or with the database name. Use
+  the table's alias.
+- A column written with an alias or a CTE called `data`, such as `data.name`. Give
+  the alias or CTE another name. If a dataset's own table is called `data`, give it
+  an alias and use that for its columns.
+- An alias, a CTE or a bare column whose name starts with `pg_` or is
+  `information_schema`, `geometry_columns`, `geography_columns`, `raster_columns`,
+  `raster_overviews` or `spatial_ref_sys`. Rename the alias or CTE, and write the
+  column with an alias of its table. The columns of a dataset table with such a name
+  need an alias too.
+- A column with the name of a function that takes a whole row, such as `to_json` or
+  `json_agg`, written with its table or alias. Write the column's name alone.
+- A function written with a schema other than `public` or `pg_catalog`.
+- A column alias list behind an unquoted CTE named like an SQL keyword, such as
+  `FROM first f(a)`. Write `FROM first AS f(a)`.
+- A keyword used as a name without quotes or `AS`, such as `t.true`,
+  `interval * value` or `SELECT a user`. Write `t."true"`, `"interval" * value` and
+  `SELECT a AS user`.
+
+Some rarer cases are refused too. A dataset answers 404 if it is a view over PostgreSQL's
+own catalogs, `information_schema` or PostGIS's `geometry_columns` and similar views, or a
+table with a row-level security policy that reads another table: copy the rows you need
+into a table and register that. The copy doesn't have the policy, so copy only rows that
+everyone who can open it may see. A type written with the schema of an extension outside
+`public` answers 422: write the type without its schema, or compare the column as text if
+the database doesn't find it that way. `JOIN ... USING` on a column whose name starts with
+`pg_` does as well: write the join with `ON` and the aliases of both tables.
+
+A mistake in the SQL itself, such as a misspelled column, now answers 422 as well, and
+so do a parameter such as `$1` and `FOR UPDATE` or `FOR SHARE`. A script that retries on
+500 or 503 no longer retries them.
+
 Pause scheduled publishes of version 2 manifests before upgrading. The first
 run can undo sharing changes made in GeoLens on datasets whose entries
 name `visibility` or `groups`. If GeoLens detects edits to the data since the
@@ -652,13 +717,6 @@ change can persist even if the dataset update fails. Check `A077` if the
 map wasn't written. If `A052` says a dataset job is still running, send
 the map again after the job succeeds.
 
-When the CLI can't read a server reply, some commands now exit 5 instead of
-1 or 4. A script that retries on 4 or 5 should run these commands with
-`--json` and check `status` first: `unreadable` means the work may have
-started. `geolens admin users import` has no `status`: check `unconfirmed`,
-which names the user who may already exist. The 1.38.0 changelog lists the
-other exception.
-
 3D building layers now follow Layer opacity, on shared maps too. A 3D layer
 changes only if its saved 3D opacity is above its Layer opacity; it then looks
 more transparent. In the builder, 3D mode saved 85%, so look for 3D layers with
@@ -670,6 +728,37 @@ opacity to that value, in the manifest if it publishes the map.
 During a rolling upgrade, GeoLens can show the wrong uploaded icons on maps for
 up to an hour, because a 1.37 server's icon picture stays in the browser's cache
 that long.
+
+#### Check CLI retries
+
+If a script retries on exit code 4 or 5, check how it handles a missing
+or unreadable reply. Some commands now exit 5 instead of 1 or 4 when the
+CLI can't read a reply. A refused connection and a lost reply both still
+give exit code 4. With a lost reply, the server may already be running the
+job.
+
+Put `--json` before the command. For example, to preview a manifest, run
+`geolens --json apply --dry-run "${manifest:?}"` with `manifest` set to
+its path. For `apply`, `publish`, `replace`, `refresh`, `analysis materialize`,
+`workspace export` and `arcgis migrate`, check `status`. If it's
+`unreadable`, check the work in GeoLens before retrying. The output
+includes any IDs the CLI knows.
+
+- For `admin users import`, also use `--json`. Its report has no `status`
+  field. Check `unconfirmed` for a user who may already exist.
+- If `workspace export` or `arcgis migrate` can't read a status update for
+  work it's already following, it doesn't set `status` to `unreadable`.
+  Keep the same output path for an export or the same state file for a
+  migration so the CLI can resume that work.
+
+In JSON mode, `replace` and a new `workspace export` require `--yes`,
+which skips confirmation. An export can resume only while it's queued,
+running or ready. In any other state, such as failed, cancelled or
+expired, rerunning with `--yes` can start a new snapshot. So can a ready
+export if one of its files was gone during the download.
+
+See [Exit codes and retries](cli/README.md#exit-codes-and-retries) for the
+other results.
 
 #### Workspace exports
 

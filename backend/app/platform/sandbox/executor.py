@@ -8,7 +8,7 @@ for end users while full details are logged server-side.
 from __future__ import annotations
 
 import secrets
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 
 import structlog
 import sqlglot
@@ -17,10 +17,11 @@ from sqlalchemy import BindParameter, text
 from sqlalchemy.exc import DataError, DBAPIError, InternalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
-from app.core.db.sqlstate import is_operational
+from app.core.db.sqlstate import is_operational, sqlstate
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
 from app.core.tenancy import is_multi_tenant
+from app.platform.sandbox.caller_errors import raise_if_caller_mistake
 from app.platform.sandbox.schemas import SandboxError, SandboxResult
 from app.platform.sql_text import quote_ident
 
@@ -51,6 +52,31 @@ _FLAT_ARRAY_TYPES_SQL = (
     "WHERE a.oid = ANY($1::oid[]) AND e.typtype IN ('b', 'e') "
     "AND NOT (e.typelem <> 0 AND e.typlen = -1) AND e.oid <> ALL($2::oid[])"
 )
+
+# The function behind pg_locks. Naming the view, or any relation, would lock that too.
+_LOCKED_RELATIONS_SQL = (
+    "SELECT pg_catalog.array_agg(relation) FROM pg_catalog.pg_lock_status() "
+    "WHERE locktype = 'relation' AND pid = pg_catalog.pg_backend_pid()"
+)
+# An approved view brings the relations it reads, and theirs if they are views.
+_ALL_APPROVED_SQL = """
+WITH RECURSIVE approved(oid) AS (
+    SELECT c.oid
+    FROM pg_catalog.pg_class AS c
+    JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+    WHERE n.nspname = $2 AND c.relname = ANY($3::name[])
+    UNION
+    SELECT d.refobjid
+    FROM approved AS a
+    JOIN pg_catalog.pg_class AS v ON v.oid = a.oid AND v.relkind = 'v'
+    JOIN pg_catalog.pg_rewrite AS r ON r.ev_class = v.oid
+    JOIN pg_catalog.pg_depend AS d ON d.objid = r.oid
+        AND d.classid = 'pg_catalog.pg_rewrite'::regclass
+        AND d.refclassid = 'pg_catalog.pg_class'::regclass
+)
+SELECT pg_catalog.bool_and(l.oid IN (SELECT oid FROM approved))
+FROM pg_catalog.unnest($1::oid[]) AS l(oid)
+"""
 
 # Single-tenant restricted execution role (migration 0007 + init-db.sh).
 # Module-level so tests can point it at a nonexistent role to exercise both
@@ -263,6 +289,67 @@ async def _column_weights(
     return {i: "elements" if c.oid in flat else "text" for i, c in nested.items()}
 
 
+async def _refuse_unapproved_relations(
+    conn: AsyncConnection,
+    statement: str,
+    schema: str,
+    approved: Collection[str] | None,
+) -> None:
+    """Refuse ``statement`` unless PostgreSQL itself finds only ``approved`` in it.
+
+    The validator's reading of a statement can differ from PostgreSQL's. PREPARE
+    parses it without running it, and leaves a lock on every relation it names,
+    those of its views included, and those the planner would drop. The statement
+    doesn't run unless every lock is accounted for. ``approved`` None is
+    server-built SQL, which is not checked.
+
+    An unapproved relation answers like a missing one. The validator has to hold
+    what this can't: another mistake in the statement, such as a wrong column, is
+    reported first and so tells that the relation exists; a relation named in a
+    cast or read inside a function's body isn't seen; and an approved view also
+    approves the relations it reads where the statement names them itself.
+
+    Call it before anything else in the transaction reads a relation.
+    """
+    if approved is None:
+        return
+    # Reading a geography constant can make PostGIS look its SRID up in
+    # spatial_ref_sys, which locks that table too. PostGIS then remembers the
+    # SRID, so a second pass locks only what the statement itself reads. The
+    # savepoint lets go of the first pass's locks.
+    for _ in range(2):
+        async with conn.begin_nested() as savepoint:
+            if await _names_only_approved(conn, statement, schema, approved):
+                return
+            await savepoint.rollback()
+    logger.warning("sandbox.unapproved_relation")
+    raise SandboxError("table_not_accessible", "Table not accessible")
+
+
+async def _names_only_approved(
+    conn: AsyncConnection, statement: str, schema: str, approved: Collection[str]
+) -> bool:
+    """Parse ``statement`` in PostgreSQL and compare its locks with ``approved``."""
+    name = f"_geolens_{secrets.token_hex(6)}"
+    try:
+        # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output, and this only parses it inside execute_safe's READ ONLY transaction
+        await conn.exec_driver_sql(f"PREPARE {name} AS {statement}")
+    except DBAPIError as exc:
+        # A schema the role can't use, and one that doesn't exist.
+        if sqlstate(exc) in ("42501", "3F000"):
+            logger.warning("sandbox.unusable_schema", sqlstate=sqlstate(exc))
+            raise SandboxError("table_not_accessible", "Table not accessible") from exc
+        raise
+    await conn.exec_driver_sql(f"DEALLOCATE {name}")
+    read = (await conn.exec_driver_sql(_LOCKED_RELATIONS_SQL)).scalar_one()
+    if not read:
+        return False
+    found = await conn.exec_driver_sql(
+        _ALL_APPROVED_SQL, (read, schema, sorted(approved))
+    )
+    return found.scalar_one() is True
+
+
 async def _execute_limited(
     conn: AsyncConnection,
     sql: str,
@@ -309,6 +396,7 @@ async def execute_safe(
     max_result_bytes: int | None = None,
     binds: Sequence[BindParameter] = (),
     as_written: bool = False,
+    approved_tables: Collection[str] | None = None,
 ) -> SandboxResult:
     """Execute validated SQL inside a READ ONLY transaction with timeout and row cap.
 
@@ -334,7 +422,12 @@ async def execute_safe(
             such as a layer filter's literals.
         as_written: run ``sql`` exactly as written, for caller-written SQL.
             Otherwise ``sql`` is ``text()`` source, which reads ``:name`` and
-            ``%(name)s`` even inside quotes. Takes no ``binds``.
+            ``%(name)s`` even inside quotes. Takes no ``binds``. A mistake in
+            it raises ``invalid_query`` with a message naming the caller's error.
+        approved_tables: the ``data`` tables the access check approved for a
+            statement someone wrote. PostgreSQL then decides whether it reads
+            anything else, which raises ``table_not_accessible``. None skips
+            that, for server-built SQL.
 
     Returns:
         SandboxResult with rows, columns, row_count, and truncated flag.
@@ -345,15 +438,18 @@ async def execute_safe(
     """
     if as_written and binds:
         raise ValueError("SQL run as written takes no binds")
+    written = sql if as_written else None
     multi_tenant = is_multi_tenant()
     tenant_id = current_tenant_var.get() if multi_tenant else None
+    schema = "data"
     if multi_tenant:
         if tenant_id is None:
             # An unscoped query must never fall back to the global reader or
             # the legacy shared data schema. RLS is the final backstop, but
             # fail before acquiring a connection so the error is deterministic.
             raise SandboxError("query_failed", "Query failed")
-        sql = _rewrite_logical_data_schema(sql, tenant_data_schema(tenant_id))
+        schema = tenant_data_schema(tenant_id)
+        sql = _rewrite_logical_data_schema(sql, schema)
 
     fetch_limit = row_limit + 1
     # Hex, so it is a valid identifier fragment in the wrapper's column names.
@@ -429,8 +525,16 @@ async def execute_safe(
                             await conn.execute(text("RELEASE SAVEPOINT _role_check"))
                         except Exception:  # broad: best-effort savepoint cleanup
                             pass
+                # The validator reads a backslash in a literal as itself.
+                await conn.execute(text("SET LOCAL standard_conforming_strings = on"))
                 await conn.execute(
                     text(f"SET LOCAL statement_timeout = '{timeout_ms}'")
+                )
+                await _refuse_unapproved_relations(
+                    conn,
+                    _limited_sql(sql, fetch_limit, None, token),
+                    schema,
+                    approved_tables,
                 )
                 result = await _execute_limited(
                     conn, sql, fetch_limit, max_result_bytes, token, binds, as_written
@@ -440,7 +544,7 @@ async def execute_safe(
     except SandboxError:
         raise
     except Exception as exc:  # broad: varied DB errors; classify in handler
-        _handle_execution_error(exc, sql, token)
+        _handle_execution_error(exc, sql, token, written)
 
     rows = [list(row) for row in all_rows]
     truncated = len(rows) > row_limit
@@ -459,10 +563,14 @@ async def execute_safe(
     )
 
 
-def _handle_execution_error(exc: Exception, sql: str, token: str | None = None) -> None:
+def _handle_execution_error(
+    exc: Exception, sql: str, token: str | None = None, written: str | None = None
+) -> None:
     """Classify and re-raise DB exceptions as SandboxError.
 
-    Always logs full details server-side at WARNING level.
+    Always logs full details server-side at WARNING level. ``written`` is
+    caller-written SQL as the caller sent it, None for server-built SQL, whose
+    faults are never the caller's.
     """
     exc_str = str(exc).lower()
     exc_type = type(exc).__name__
@@ -480,6 +588,10 @@ def _handle_execution_error(exc: Exception, sql: str, token: str | None = None) 
         raise SandboxError(
             "result_too_large", "Query result is too large to return"
         ) from exc
+
+    # Before the text checks below, which would also match the caller's own words.
+    if written is not None:
+        raise_if_caller_mistake(exc, sql, written)
 
     # Timeout detection (asyncpg.exceptions.QueryCanceledError or message match)
     if "querycancelederror" in exc_type.lower() or "statement timeout" in exc_str:

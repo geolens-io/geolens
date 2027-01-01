@@ -49,6 +49,7 @@ function renderEditing() {
       addFeatures: vi.fn(() => []),
       selectFeature: vi.fn(),
       clear: vi.fn(),
+      captureEditHistory: () => () => false,
       resetHistory: vi.fn(),
     }),
   );

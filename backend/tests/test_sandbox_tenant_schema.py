@@ -210,7 +210,6 @@ def test_validator_strips_the_trailing_terminator_run(suffix):
 @pytest.mark.parametrize(
     "sql",
     [
-        "SELECT id FROM data.roads --;",
         "SELECT ';' AS a FROM data.roads",
         "SELECT ';;' AS a FROM data.roads",
     ],
@@ -482,11 +481,27 @@ async def test_logical_data_query_reads_only_active_tenant_schema(
                     f'FROM DATA."{table}" -- tail',
                     as_written=as_written,
                 )
+                # The table is approved in the caller's own schema, by its name.
+                approved = await execute_safe(
+                    MagicMock(),
+                    f'SELECT marker FROM data."{table}"',
+                    as_written=as_written,
+                    approved_tables=[table],
+                )
+                with pytest.raises(SandboxError) as exc_info:
+                    await execute_safe(
+                        MagicMock(),
+                        f'SELECT marker FROM {_SCHEMA_A}."{table}"',
+                        as_written=as_written,
+                        approved_tables=["another"],
+                    )
             finally:
                 current_tenant_var.reset(token)
 
         assert observed == {_TENANT_A: "tenant-a", _TENANT_B: "tenant-b"}
         assert awkward.rows == [["eé\U0001f5fa", "tenant-a"]]
+        assert approved.rows == [["tenant-a"]]
+        assert exc_info.value.category == "table_not_accessible"
     finally:
         async with engine.begin() as conn:
             await conn.execute(sa.text(f'DROP TABLE IF EXISTS {_SCHEMA_A}."{table}"'))

@@ -95,6 +95,7 @@ interface EditingOverrides {
   addFeatures?: (features: Feature[]) => { id?: string | number; valid: boolean }[];
   selectFeature?: (id: string) => void;
   clear?: () => void;
+  captureEditHistory?: () => (outcome: 'saved' | 'replaced') => boolean;
   resetHistory?: () => void;
 }
 
@@ -106,6 +107,7 @@ function renderEditing(map: MaplibreMap, overrides: EditingOverrides = {}) {
     addFeatures: overrides.addFeatures ?? vi.fn(() => []),
     selectFeature: overrides.selectFeature ?? vi.fn(),
     clear: overrides.clear ?? vi.fn(),
+    captureEditHistory: overrides.captureEditHistory ?? (() => () => false),
     resetHistory: overrides.resetHistory ?? vi.fn(),
   };
   const hook = renderHook(() =>
@@ -120,6 +122,76 @@ function renderEditing(map: MaplibreMap, overrides: EditingOverrides = {}) {
   );
   return { ...hook, opts };
 }
+
+describe('a second drag during a geometry save', () => {
+  const initial = useDrawingStore.getState();
+
+  afterEach(() => {
+    useDrawingStore.setState(initial, true);
+  });
+
+  it.each([
+    { version: 'saved', x: 2 },
+    { version: 'saved', x: 0 },
+    { version: null, x: 2 },
+    { version: undefined, x: 2 },
+  ])('keeps the drag to $x when the response version is $version', async ({ version, x }) => {
+    useDrawingStore.getState().setDrawing('ds-1', 'parcels', 'Point');
+    const selected = { gid: 7, tdId: 'point', properties: {}, tableId: '12', featureVersion: 'original' };
+    useDrawingStore.setState({ selectedFeature: selected, isEditDirty: true });
+    const point = (x: number): Feature => ({
+      type: 'Feature', id: 'point', properties: {}, geometry: { type: 'Point', coordinates: [x, 0] },
+    });
+    const first = point(1);
+    let current = first;
+    let baseline = point(0);
+    const update = deferred<unknown>();
+    updateMutateAsync.mockClear().mockReturnValueOnce(update.promise);
+    const { result, opts } = renderEditing(makeMapWithVectorSource(vi.fn()), {
+      getSnapshotFeature: () => current,
+      captureEditHistory: () => {
+        const saved = current;
+        return () => {
+          baseline = saved;
+          return false;
+        };
+      },
+    });
+    let saving!: Promise<void>;
+    act(() => { saving = result.current.handleSaveEdit(); });
+    expect(updateMutateAsync).toHaveBeenCalledWith(expect.objectContaining({
+      geometry: first.geometry, featureVersion: 'original', tableId: '12',
+    }));
+
+    current = point(x);
+    act(() => {
+      if (x === 0) result.current.handleHistoryBaseline();
+      else result.current.handleEditFinish('point', current);
+    });
+    expect(baseline).toEqual(point(0));
+    expect(useDrawingStore.getState().isEditDirty).toBe(x !== 0);
+    await act(async () => {
+      update.resolve({ feature_version: version });
+      await saving;
+    });
+    expect(opts.removeFeatures).not.toHaveBeenCalled();
+    expect(baseline).toEqual(first);
+    expect(useDrawingStore.getState().isEditDirty).toBe(true);
+    expect(useDrawingStore.getState().selectedFeature?.tdId).toBe('point');
+
+    await act(async () => { await result.current.handleSaveEdit(); });
+    if (version) {
+      expect(updateMutateAsync).toHaveBeenCalledTimes(2);
+      expect(updateMutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({
+        geometry: current.geometry, featureVersion: version, tableId: '12',
+      }));
+      expect(useDrawingStore.getState().selectedFeature).toBeNull();
+    } else {
+      expect(useDrawingStore.getState().selectedFeature?.conflicted).toBe(true);
+      expect(updateMutateAsync).toHaveBeenCalledTimes(1);
+    }
+  });
+});
 
 describe('useFeatureEditing — handleEditAttributeSubmit (BUG-042)', () => {
   beforeEach(() => {
@@ -178,15 +250,83 @@ describe('useFeatureEditing — selectFeatureFromMap identity race (fix #1761 re
     vi.mocked(getFeature).mockReset();
   });
 
-  function makeSelectableMap() {
+  function makeSelectableMap(getId = () => 99) {
     return {
       getLayer: vi.fn(() => true),
       getFilter: vi.fn(() => null),
-      queryRenderedFeatures: vi.fn(() => [{ id: 99, properties: {} }]),
+      queryRenderedFeatures: vi.fn(() => [{ id: getId(), properties: {} }]),
       getSource: vi.fn(() => undefined),
       setFilter: vi.fn(),
     } as unknown as MaplibreMap;
   }
+
+  const point: GeoJSONFeature = {
+    type: 'Feature', id: 99, geometry: { type: 'Point', coordinates: [0, 0] }, properties: {},
+  };
+
+  it.each([
+    { mode: 'linestring', failure: false },
+    { mode: 'select', failure: false },
+    { mode: 'select', failure: true },
+  ])('ignores an old pick after switching tools (now $mode, failure=$failure)', async ({ mode, failure }) => {
+    useDrawingStore.getState().setDrawing('ds-1', 'parcels', 'GEOMETRY');
+    vi.mocked(toast.error).mockClear();
+    const request = deferred<GeoJSONFeature>();
+    vi.mocked(getFeature).mockReturnValueOnce(request.promise);
+    const map = makeSelectableMap();
+    const { result, opts } = renderEditing(map, { addFeatures: () => [{ id: 'td-x', valid: true }] });
+    const picking = result.current.selectFeatureFromMap(map, FAKE_POINT);
+    expect(getFeature).toHaveBeenCalledWith('ds-1', 99);
+
+    act(() => {
+      useDrawingStore.getState().setMode('linestring');
+      if (mode === 'select') useDrawingStore.getState().setMode('select');
+    });
+    await act(async () => {
+      if (failure) request.reject(new Error('offline'));
+      else request.resolve(point);
+      await picking;
+    });
+
+    expect(opts.clear).not.toHaveBeenCalled();
+    expect(map.setFilter).not.toHaveBeenCalled();
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+
+    vi.mocked(getFeature).mockResolvedValueOnce(point);
+    await act(async () => {
+      useDrawingStore.getState().setMode('select');
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+    });
+    expect(useDrawingStore.getState().selectedFeature?.gid).toBe(99);
+  });
+
+  it.each([true, false])('selects only the last feature clicked (older resolves first=%s)', async (olderFirst) => {
+    const older = deferred<GeoJSONFeature>();
+    const newer = deferred<GeoJSONFeature>();
+    vi.mocked(getFeature).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const map = makeSelectableMap(vi.fn(() => 99).mockReturnValueOnce(42));
+    const { result, opts } = renderEditing(map, { addFeatures: () => [{ id: 'td-x', valid: true }] });
+    const first = result.current.selectFeatureFromMap(map, FAKE_POINT);
+    const last = result.current.selectFeatureFromMap(map, FAKE_POINT);
+    expect(getFeature).toHaveBeenNthCalledWith(1, 'ds-1', 42);
+    expect(getFeature).toHaveBeenNthCalledWith(2, 'ds-1', 99);
+    const resolveOlder = async () => {
+      older.resolve({ ...point, id: 42 });
+      await first;
+    };
+
+    await act(async () => {
+      if (olderFirst) await resolveOlder();
+      newer.resolve(point);
+      await last;
+    });
+    expect(useDrawingStore.getState().selectedFeature?.gid).toBe(99);
+    act(() => result.current.performDeselect());
+    if (!olderFirst) await act(resolveOlder);
+    expect(opts.clear).toHaveBeenCalledTimes(1);
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+  });
 
   it('does not mutate the map or select the feature when identity changes while getFeature is pending', async () => {
     const fetch = deferred<GeoJSONFeature>();
@@ -537,7 +677,7 @@ describe('useFeatureEditing — undo history reset on settle, not on finish (fix
   // client-side ghost. Reset at the same point handleSaveEdit does, after
   // the stale-epoch check.
   it('handleDeleteFeature resets the undo history once the delete settles normally', async () => {
-    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} } });
+    useDrawingStore.setState({ selectedFeature: { gid: 7, tdId: 'td-7', properties: {} }, isEditDirty: true });
     const resetHistory = vi.fn();
     const removeFeatures = vi.fn();
     const map = { getLayer: vi.fn(() => true), getFilter: vi.fn(() => null), setFilter: vi.fn(), getSource: vi.fn(() => undefined) } as unknown as MaplibreMap;
@@ -547,6 +687,9 @@ describe('useFeatureEditing — undo history reset on settle, not on finish (fix
       await result.current.handleDeleteFeature();
     });
 
+    expect(removeFeatures).toHaveBeenCalledWith(['td-7']);
+    expect(useDrawingStore.getState().selectedFeature).toBeNull();
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
     expect(resetHistory).toHaveBeenCalledTimes(1);
   });
 
@@ -1799,6 +1942,91 @@ describe('useFeatureEditing — dataset replaced since the edit began', () => {
     expect(useDrawingStore.getState().selectedFeature).toBeNull();
     expect(removeFeatures).toHaveBeenCalledWith(['td-1']);
     expect(setTiles.mock.calls.at(-1)?.[0][0]).toMatch(/cb=42$/);
+  });
+
+  it.each([
+    { action: 'attribute edit', finished: true },
+    { action: 'attribute edit', finished: false },
+    { action: 'delete', finished: true },
+    { action: 'delete', finished: false },
+  ])('retains unsaved geometry on replacement during $action (drag finished=$finished)', async ({ action, finished }) => {
+    let dragging = false;
+    const fetchMock = respondWith(reply(200, OPENED), reply(409, REPLACED_BODY));
+    const setTiles = vi.fn();
+    const map = makeEditableMap(setTiles);
+    const { result, opts } = renderEditing(map, {
+      addFeatures: () => [{ id: 'td-1', valid: true }],
+      getSnapshotFeature: () => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [2, 2] }, properties: {} }),
+      captureEditHistory: () => (outcome) => dragging && outcome === 'replaced',
+    });
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      useDrawingStore.getState().setEditDirty(finished);
+      const request = action === 'delete'
+        ? result.current.handleDeleteFeature()
+        : result.current.handleEditAttributeSubmit({ name: 'mine' });
+      dragging = !finished;
+      const refusal = await request;
+      if (action === 'attribute edit') {
+        expect(refusal).toEqual({ applied: true, refused: true, conflictMessage: 'map.featureDatasetReplaced' });
+      }
+    });
+
+    expect(sent(fetchMock, 1).method).toBe(action === 'delete' ? 'DELETE' : 'PATCH');
+    expect(toast.error).toHaveBeenCalledWith('map.featureDatasetReplaced');
+    expect(useDrawingStore.getState().selectedFeature).toMatchObject({
+      gid: 99, tableId: '111', properties: OPENED.properties, conflicted: true, datasetReplaced: true,
+    });
+    expect(useDrawingStore.getState().isEditDirty).toBe(finished);
+    expect(opts.removeFeatures).not.toHaveBeenCalled();
+    expect(opts.resetHistory).not.toHaveBeenCalled();
+    expect(map.setFilter).toHaveBeenLastCalledWith(expect.any(String), null);
+    expect(setTiles.mock.calls.at(-1)?.[0][0]).toMatch(/cb=42$/);
+    await act(async () => {
+      for (const [, retry] of EDITS) await retry(result.current);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows the replacement row but blocks writes until the old draft is discarded and the gid reselected', async () => {
+    const fetchMock = respondWith(
+      reply(200, OPENED),
+      reply(409, REPLACED_BODY),
+      reply(200, { ...OPENED, table_id: '222', feature_version: 'new', properties: { name: 'other' } }),
+    );
+    const setTiles = vi.fn();
+    const map = makeEditableMap(setTiles);
+    let x = 2;
+    const { result, opts } = renderEditing(map, {
+      addFeatures: () => [{ id: 'td-1', valid: true }],
+      getSnapshotFeature: () => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x, 2] }, properties: {} }),
+    });
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      useDrawingStore.getState().setEditDirty(true);
+      const saving = result.current.handleSaveEdit();
+      x = 3;
+      await saving;
+    });
+
+    expect(opts.removeFeatures).not.toHaveBeenCalled();
+    expect(map.setFilter).toHaveBeenLastCalledWith(expect.any(String), null);
+    expect(setTiles.mock.calls.at(-1)?.[0][0]).toMatch(/cb=42$/);
+    await act(async () => {
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+      for (const [, retry] of EDITS) await retry(result.current);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      result.current.performDeselect();
+      await result.current.selectFeatureFromMap(map, FAKE_POINT);
+    });
+    expect(useDrawingStore.getState().selectedFeature).toMatchObject({
+      gid: 99, tableId: '222', featureVersion: 'new', properties: { name: 'other' },
+    });
+    expect(useDrawingStore.getState().selectedFeature?.conflicted).toBeFalsy();
+    expect(useDrawingStore.getState().isEditDirty).toBe(false);
   });
 
   it('a create retry that finds the table replaced reloads tiles at the returned version and keeps the draft', async () => {

@@ -48,7 +48,7 @@ function SublayerTypeIcon({ kind }: { kind: 'vector' | 'raster' }) {
   if (kind === 'raster') {
     return (
       <span
-        className="flex items-center justify-center h-[22px] w-[22px] rounded-sm bg-[--type-raster-bg] text-[--type-raster] text-xs font-medium shrink-0"
+        className="flex items-center justify-center h-[22px] w-[22px] rounded-sm bg-type-raster-bg text-type-raster text-xs font-medium shrink-0"
         aria-hidden="true"
       >
         ▦

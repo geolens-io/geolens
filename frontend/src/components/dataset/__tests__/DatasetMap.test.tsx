@@ -2,6 +2,7 @@ import type { StyleSpecification } from 'maplibre-gl';
 import userEvent from '@testing-library/user-event';
 import { toast } from 'sonner';
 import { ApiError } from '@/api/client';
+import { getFeature, type GeoJSONFeature } from '@/api/features';
 import { render, screen, fireEvent, act, within, waitFor } from '@/test/test-utils';
 import type { VectorTileToken } from '@/api/tiles';
 import type { BasemapEntry } from '@/api/settings';
@@ -168,6 +169,9 @@ const terraDrawState = vi.hoisted(() => ({
   clear: vi.fn(),
   undo: vi.fn(),
   canUndo: false,
+  finishSelectionDrag: vi.fn(),
+  hasGeometryChanges: vi.fn(() => false),
+  captureEditHistory: vi.fn(() => () => false),
   resetHistory: vi.fn(),
 }));
 
@@ -177,6 +181,8 @@ vi.mock('@/components/drawing/hooks/use-terra-draw', () => ({
     return terraDrawState;
   },
   getModeName: () => 'polygon',
+  isMultiPartGeometry: () => false,
+  extractSingleGeometry: (geometry: GeoJSON.Geometry) => geometry,
   getAvailableModes: vi.fn(() => ['select', 'point', 'linestring', 'polygon']),
 }));
 
@@ -774,8 +780,9 @@ describe('DatasetMap undo shortcut ignores editable targets', () => {
   });
 });
 
-describe('DatasetMap Escape shortcut ignores editable targets', () => {
+describe('DatasetMap discarding a selection', () => {
   beforeEach(() => {
+    terraDrawState.finishSelectionDrag.mockClear();
     drawingState.isDrawing = true;
     drawingState.activeMode = 'select';
     drawingState.targetDatasetId = 'dataset-1';
@@ -817,6 +824,52 @@ describe('DatasetMap Escape shortcut ignores editable targets', () => {
     );
     return utils;
   }
+
+  afterEach(() => {
+    terraDrawState.canUndo = false;
+    terraDrawState.hasGeometryChanges.mockReset();
+    terraDrawState.getSnapshotFeature.mockReset();
+    drawingState.setSelectedFeature.mockReset();
+    updateFeatureMutateAsync.mockReset().mockResolvedValue({});
+  });
+
+  it.each(['Escape', 'Cancel editing', 'Done', 'Point'])(
+    'asks before %s discards a drag that has not finished',
+    (action) => {
+      drawingState.clearDrawing.mockClear();
+      drawingState.setMode.mockClear();
+      terraDrawState.canUndo = true;
+      renderWithSelection(false);
+      terraDrawState.hasGeometryChanges.mockReturnValue(true);
+
+      const leave = () => {
+        if (action === 'Escape') fireEvent.keyDown(document.body, { key: 'Escape' });
+        else fireEvent.click(screen.getByRole('button', { name: action }));
+      };
+      leave();
+      expect(terraDrawState.finishSelectionDrag).toHaveBeenCalledOnce();
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Cancel' }));
+      expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+      expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
+      expect(drawingState.clearDrawing).not.toHaveBeenCalled();
+      expect(drawingState.setMode).not.toHaveBeenCalled();
+
+      leave();
+      fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard changes' }));
+      expect(drawingState.clearSelectedFeature).toHaveBeenCalledTimes(1);
+      expect(drawingState.clearDrawing).toHaveBeenCalledTimes(action === 'Done' ? 1 : 0);
+      if (action === 'Point') expect(drawingState.setMode).toHaveBeenCalledWith('point');
+      else expect(drawingState.setMode).not.toHaveBeenCalled();
+    },
+  );
+
+  it('deselects without a prompt after returning to the saved shape with Undo still available', () => {
+    terraDrawState.canUndo = true;
+    renderWithSelection(false);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    expect(drawingState.clearSelectedFeature).toHaveBeenCalledTimes(1);
+  });
 
   it('does not deselect a clean selection for Escape with focus in an input', () => {
     renderWithSelection(false);
@@ -875,6 +928,7 @@ describe('DatasetMap Escape shortcut ignores editable targets', () => {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(screen.queryByText('Discard unsaved map edits?')).not.toBeInTheDocument();
+    expect(terraDrawState.finishSelectionDrag).not.toHaveBeenCalled();
 
     await act(async () => {
       settle();
@@ -883,6 +937,26 @@ describe('DatasetMap Escape shortcut ignores editable targets', () => {
       document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     });
     expect(screen.getByText('Discard unsaved map edits?')).toBeInTheDocument();
+  });
+
+  it('keeps the replacement warning visible while a later geometry edit awaits discard', async () => {
+    drawingState.setSelectedFeature.mockImplementationOnce((feature) => { drawingState.selectedFeature = feature; });
+    updateFeatureMutateAsync.mockRejectedValueOnce(new ApiError('Replaced', 409, { code: 'dataset_replaced' }));
+    const polygon = (x: number) => ({
+      type: 'Feature',
+      geometry: { type: 'Polygon', coordinates: [[[0, 0], [x, 0], [1, 1], [0, 0]]] },
+      properties: {},
+    });
+    terraDrawState.getSnapshotFeature.mockReturnValueOnce(polygon(1)).mockReturnValueOnce(polygon(2));
+    renderWithSelection(true);
+    fireEvent.click(screen.getByRole('button', { name: /Save changes/i }));
+
+    const notice = await screen.findByRole('alert');
+    expect(notice).toHaveTextContent(/data was replaced.*not saved/);
+    expect(screen.queryByRole('button', { name: /Delete feature|Edit attributes|Save changes/i })).toBeNull();
+    fireEvent.click(within(notice).getByRole('button', { name: 'Discard changes' }));
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
   });
 
   it('still opens the discard dialog for a dirty selection when Escape has no editable target', () => {
@@ -2542,6 +2616,105 @@ describe('DatasetMap extent change after mount', () => {
   });
 });
 
+describe('DatasetMap canvas selection', () => {
+  const canvas = document.createElement('canvas');
+  const pointer = { isPrimary: true, pointerId: 7, button: 0, clientX: 10, clientY: 15 };
+  const feature: GeoJSONFeature = {
+    type: 'Feature', id: 10, properties: {},
+    geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] },
+  };
+
+  beforeEach(() => {
+    drawingState.isDrawing = true;
+    drawingState.activeMode = 'select';
+    drawingState.targetDatasetId = 'dataset-1';
+    drawingState.selectedFeature = null;
+    drawingState.isEditDirty = false;
+    drawingState.setSelectedFeature.mockReset().mockImplementation((feature) => {
+      drawingState.selectedFeature = feature;
+    });
+    terraDrawState.clear.mockClear();
+    vi.mocked(getFeature).mockReset();
+    mapSpy.reset();
+    mapSpy.attachMapInstance = true;
+    (fakeMap.getCanvas as ReturnType<typeof vi.fn>).mockReturnValue(canvas);
+    render(<DatasetMap bbox={[-10, -10, 10, 10]} tableName="parcels" geometryType="Polygon" datasetId="dataset-1" canEdit />);
+    (fakeMap.getLayer as ReturnType<typeof vi.fn>).mockReturnValue(true);
+    (fakeMap.queryRenderedFeatures as ReturnType<typeof vi.fn>).mockImplementation(
+      ([x]: number[]) => [{ id: x, properties: {} }],
+    );
+  });
+
+  afterEach(() => {
+    drawingState.setSelectedFeature.mockReset();
+    drawingState.selectedFeature = null;
+    (fakeMap.getCanvas as ReturnType<typeof vi.fn>).mockReset();
+    (fakeMap.getLayer as ReturnType<typeof vi.fn>).mockReset();
+    (fakeMap.queryRenderedFeatures as ReturnType<typeof vi.fn>).mockReset();
+    terraDrawState.addFeatures.mockReset();
+    mapSpy.reset();
+  });
+
+  it.each(['success', 'failure'])('ignores the first pick on %s during the next press', async (outcome) => {
+    let settle!: () => void;
+    const first = new Promise<GeoJSONFeature>((resolve, reject) => {
+      settle = () => outcome === 'success' ? resolve(feature) : reject(new Error('offline'));
+    });
+    vi.mocked(getFeature).mockReturnValueOnce(first).mockResolvedValueOnce({ ...feature, id: 30 });
+    terraDrawState.addFeatures.mockReturnValue([{ id: 'td-1', valid: true }]);
+    const error = vi.spyOn(toast, 'error').mockReturnValue('error');
+    try {
+      fireEvent.pointerDown(canvas, pointer);
+      fireEvent.pointerUp(canvas, pointer);
+      expect(getFeature).toHaveBeenCalledWith('dataset-1', 10);
+      const second = { ...pointer, pointerType: 'touch', pointerId: 8, clientX: 30 };
+      fireEvent.pointerDown(canvas, second);
+      await act(async () => { settle(); });
+      expect(getFeature).toHaveBeenCalledTimes(1);
+      expect(error).not.toHaveBeenCalled();
+      expect(terraDrawState.clear).not.toHaveBeenCalled();
+      expect(drawingState.selectedFeature).toBeNull();
+
+      await act(async () => { fireEvent.pointerUp(canvas, second); });
+      expect(getFeature).toHaveBeenLastCalledWith('dataset-1', 30);
+      expect(drawingState.selectedFeature?.gid).toBe(30);
+      expect(terraDrawState.clear).toHaveBeenCalledTimes(1);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it('ignores a release after window blur and picks on the next tap', async () => {
+    vi.mocked(getFeature).mockResolvedValue(feature);
+    terraDrawState.addFeatures.mockReturnValue([{ id: 'td-1', valid: true }]);
+
+    fireEvent.pointerDown(canvas, pointer);
+    window.dispatchEvent(new Event('blur'));
+    await act(async () => { fireEvent.pointerUp(canvas, pointer); });
+    expect(getFeature).not.toHaveBeenCalled();
+    expect(drawingState.selectedFeature).toBeNull();
+
+    fireEvent.pointerDown(canvas, pointer);
+    await act(async () => { fireEvent.pointerUp(canvas, pointer); });
+    expect(getFeature).toHaveBeenCalledTimes(1);
+    expect(drawingState.selectedFeature?.gid).toBe(10);
+  });
+
+  it('does not pick after a pan back to the start, a cancellation or an edit', () => {
+    fireEvent.pointerDown(canvas, pointer);
+    fireEvent.pointerMove(canvas, { ...pointer, clientX: 40 });
+    fireEvent.pointerUp(canvas, pointer);
+    fireEvent.pointerDown(canvas, pointer);
+    fireEvent.pointerCancel(canvas, pointer);
+    fireEvent.pointerUp(canvas, pointer);
+    drawingState.selectedFeature = { gid: 42, tdId: 'td-1', properties: {} };
+    fireEvent.pointerDown(canvas, pointer);
+    drawingState.selectedFeature = null;
+    fireEvent.pointerUp(canvas, pointer);
+    expect(getFeature).not.toHaveBeenCalled();
+  });
+});
+
 // The identity-change choke point
 // (lib/auth-cache-reset.ts) only resets Zustand fields. DatasetMap's own
 // finishDrawingSession is what tears down Terra Draw's drawn geometry, the
@@ -2764,6 +2937,42 @@ describe('DatasetMap attribute-edit dialog respects handleEditAttributeSubmit re
     fireEvent.click(screen.getByRole('button', { name: /Edit attributes/i }));
     expect(screen.getByLabelText('site')).toHaveValue('North');
     expect(within(screen.getByRole('dialog')).queryByRole('alert')).toBeNull();
+  });
+
+  it('asks separately before discarding geometry after a refused attribute edit', async () => {
+    drawingState.selectedFeature = null;
+    drawingState.targetDatasetId = 'dataset-1';
+    drawingState.clearSelectedFeature.mockClear();
+    drawingState.setSelectedFeature.mockImplementationOnce((feature) => { drawingState.selectedFeature = feature; });
+    updateFeatureMutateAsync.mockRejectedValueOnce(new ApiError('Replaced', 409, { code: 'dataset_replaced' }));
+    const user = userEvent.setup();
+    const map = () => (
+      <DatasetMap
+        bbox={[-10, -10, 10, 10]}
+        tableName="example_table"
+        geometryType="Polygon"
+        datasetId="dataset-1"
+        columnInfo={[{ name: 'site', type: 'text' }]}
+        canEdit
+      />
+    );
+    const { rerender } = render(map());
+    drawingState.selectedFeature = { gid: 42, tdId: 'td-1', properties: {} };
+    drawingState.isEditDirty = true;
+    rerender(map());
+    await user.click(screen.getByRole('button', { name: /Edit attributes/i }));
+    await user.type(screen.getByLabelText('site'), 'North');
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Save' }));
+    expect(dialog.getByRole('alert')).toHaveTextContent(/data was replaced.*not saved/);
+    expect(dialog.getByLabelText('site')).toHaveValue('North');
+    expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+    await user.click(dialog.getByRole('button', { name: 'Discard changes' }));
+    const confirmation = within(screen.getByRole('alertdialog'));
+    await user.click(confirmation.getByRole('button', { name: 'Cancel' }));
+    expect(drawingState.clearSelectedFeature).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(/data was replaced.*not saved/);
+    expect(screen.queryByRole('button', { name: /Delete feature|Edit attributes|Save changes/i })).toBeNull();
   });
 
   it.each([

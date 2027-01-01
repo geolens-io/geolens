@@ -114,6 +114,7 @@ async def create_dataset(
     created_at: datetime | None = None,
     updated_at: datetime | None = None,
     dataset_id: uuid.UUID | None = None,
+    commit: bool = True,
 ) -> Dataset:
     """Insert a Record + Dataset pair directly into the DB.
 
@@ -121,6 +122,8 @@ async def create_dataset(
     test files. Callers that only need a minimal dataset can rely on defaults.
     Every field beyond the original minimal set is applied only when passed
     (``is not None`` / truthy), so existing callers are unaffected.
+
+    With commit=False, flush IDs and leave the transaction open for the caller.
     """
     if table_name is None:
         table_name = f"ds_{uuid.uuid4().hex[:12]}"
@@ -194,8 +197,11 @@ async def create_dataset(
         ds_kwargs["id"] = dataset_id
     dataset = Dataset(**ds_kwargs)
     session.add(dataset)
-    await session.commit()
-    await session.refresh(dataset)
+    if commit:
+        await session.commit()
+        await session.refresh(dataset)
+    else:
+        await session.flush()
     return dataset
 
 
@@ -252,6 +258,7 @@ async def create_raster_dataset(
     theme_category: list[str] | None = None,
     create_raster_asset: bool = False,
     raster_asset_kwargs: dict | None = None,
+    commit: bool = True,
 ) -> Dataset:
     """Insert a raster Record + Dataset pair (optionally + RasterAsset) into the DB.
 
@@ -260,6 +267,8 @@ async def create_raster_dataset(
     default to ``None`` (raster datasets carry no vector geometry) and
     ``theme_category`` is only set when explicitly passed — several callers
     rely on it staying NULL, unlike the vector factory's forced default.
+
+    With commit=False, flush IDs and leave the transaction open for the caller.
     """
     if table_name is None:
         table_name = f"raster_{uuid.uuid4().hex[:12]}"
@@ -301,8 +310,9 @@ async def create_raster_dataset(
         session.add(RasterAsset(**asset_kwargs))
         await session.flush()
 
-    await session.commit()
-    await session.refresh(dataset)
+    if commit:
+        await session.commit()
+        await session.refresh(dataset)
     return dataset
 
 

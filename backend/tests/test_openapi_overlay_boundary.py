@@ -1,89 +1,29 @@
-"""OpenAPI-without-lifespan overlay sentinel.
-
-This module pins the open-core SDK boundary: overlay (cloud/billing/tenant) routers
-stay OUT of the published ``@geolens/sdk`` ONLY because ``dump_openapi.py:24-26``
-calls ``app.openapi()`` WITHOUT entering the FastAPI lifespan. Overlay routers are
-included INSIDE the lifespan via ``bootstrap(app=app)`` → ``app.include_router(...)``.
-
-This implicit, untested contract is the ENTIRE open-core schema boundary.  A future
-refactor that moves ``include_router`` to import time (e.g. for eagerness or
-discoverability) would silently leak overlay routes + schemas into the published
-``openapi.json`` and SDK before any reviewer noticed.
-
-Tests
------
-- ``test_sentinel_absent_without_lifespan``: mirrors ``dump_openapi._load_spec()`` —
-  calls ``app.openapi()`` WITHOUT entering the lifespan and asserts the dummy overlay's
-  sentinel path (``/__dummy_overlay__/ping``) AND ``DummyOverlayPing`` schema are
-  ABSENT from the spec.  This is the green state the public SDK relies on.
-
-- ``test_sentinel_present_after_lifespan_include``: installs the dummy overlay,
-  performs the same router-include the lifespan does (``get_extension_routers()`` →
-  ``app.include_router(...)``), regenerates the spec, and asserts the sentinel path
-  AND schema are now PRESENT.  This proves the mechanism works and the test is not
-  vacuously green.
-
-- ``test_regression_intent``: documents (as a runtime assertion) that moving
-  ``include_router`` to import time would flip the ABSENT test red — the test is
-  the canary.
-"""
+"""Overlay paths and schemas stay out of the SDK until lifespan includes the routers."""
 
 from __future__ import annotations
 
+from importlib.metadata import entry_points
+from importlib.util import find_spec
+from types import SimpleNamespace
+from unittest.mock import patch
+
 import pytest
-from unittest.mock import MagicMock, patch
-
-
-# ---------------------------------------------------------------------------
-# Fixtures
-# ---------------------------------------------------------------------------
+from fastapi import APIRouter
 
 
 @pytest.fixture(autouse=True)
-def _clean_extension_registry():
-    """Isolate the extension registry from the environment and reset after each test.
-
-    Patches ``entry_points`` to return empty so no installed enterprise overlay
-    (editable-install in the test venv) pollutes the registry.  Mirrors the
-    ``_clean_registry`` fixture in ``test_extensions.py``.
-    """
-    import app.platform.extensions as ext_mod
-
-    ext_mod._extensions.clear()
-    ext_mod._loaded = False
-    ext_mod._routers.clear()
-    ext_mod._slot_owners.clear()
-
-    with patch("app.platform.extensions.entry_points", return_value=[]):
-        yield
-
-    # --- teardown ---
-    ext_mod._extensions.clear()
-    ext_mod._loaded = False
-    ext_mod._routers.clear()
-    ext_mod._slot_owners.clear()
-
-
-@pytest.fixture(autouse=True)
-def _reset_openapi_schema_cache():
-    """Clear FastAPI's cached OpenAPI schema before and after each test.
-
-    ``app.openapi()`` returns ``app.openapi_schema`` if it has been set (FastAPI
-    caches after the first call).  Without clearing it, the ABSENT test might
-    inadvertently test a cached schema built before the test ran.
-    """
+def _clean_extension_registry(monkeypatch):
+    """Keep installed providers and the shared app isolated between cases."""
+    import app.platform.extensions as extensions
     from app.api.main import app
 
-    app.openapi_schema = None
-    yield
-    # Remove any routes added by the test (uninstall helpers handle registry;
-    # this handles the FastAPI router state).
-    app.openapi_schema = None
-
-
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+    monkeypatch.setattr(extensions, "_extensions", {})
+    monkeypatch.setattr(extensions, "_loaded", False)
+    monkeypatch.setattr(extensions, "_routers", [])
+    monkeypatch.setattr(extensions, "_slot_owners", {})
+    monkeypatch.setattr(app, "openapi_schema", None)
+    with patch.object(extensions, "entry_points", return_value=[]):
+        yield
 
 
 _SENTINEL_PATH = "/__dummy_overlay__/ping"
@@ -102,6 +42,36 @@ def _get_spec_without_lifespan() -> dict:
     # Clear the cache so FastAPI regenerates from the current route set.
     app.openapi_schema = None
     return app.openapi()
+
+
+def _spec_with_registered_routers(*expected_paths: str, discovered=None) -> dict:
+    """Only explicit router inclusion may expose an overlay in OpenAPI."""
+    import app.platform.extensions as extensions
+    from app.api.main import app
+
+    # Isolate the app even if a loader mistakenly mounts its own router.
+    router = APIRouter(routes=list(app.routes), dependency_overrides_provider=app)
+    with patch.object(app, "router", router), patch.object(app, "openapi_schema", None):
+        if discovered is not None:
+            with patch.object(extensions, "entry_points", return_value=discovered):
+                extensions.load_extensions()
+
+        before = _get_spec_without_lifespan()
+        for path in expected_paths:
+            assert not _path_present(before, path), f"{path} mounted before inclusion"
+
+        for extension_router in extensions.get_extension_routers():
+            app.include_router(extension_router)
+        app.openapi_schema = None
+        return app.openapi()
+
+
+def _test_entry_point(name, loader, priority):
+    from app.platform.extensions.version import EXTENSION_API_VERSION
+
+    loader.EXTENSION_API_VERSION = EXTENSION_API_VERSION
+    loader.EXTENSION_LOAD_PRIORITY = priority
+    return SimpleNamespace(name=name, load=lambda: loader)
 
 
 def _path_present(spec: dict, path: str) -> bool:
@@ -153,38 +123,15 @@ class TestOpenAPIOverlayBoundary:
         )
 
     def test_sentinel_present_after_lifespan_include(self):
-        """PRESENT: the dummy overlay's route and schema appear after include_router.
-
-        This proves the mechanism is correct and the ABSENT test is not vacuously green:
-
-        1. Install the dummy overlay via the Plan-01 ``install()`` helper (populates
-           ``_extensions`` with ``catalog_port`` + adds ``router`` to ``_routers``).
-        2. Perform the same router-include the lifespan does:
-           ``get_extension_routers()`` → ``app.include_router(...)``.
-        3. Clear ``app.openapi_schema`` so FastAPI regenerates from the new route set.
-        4. Assert the sentinel path and schema ARE present.
-        """
+        """The dummy overlay supplies a path, response schema and operation ID."""
         import app.platform.extensions as ext_mod
-        from app.api.main import app
         from tests.fixtures.dummy_overlay import install, uninstall
 
         saved = install(ext_mod._extensions)
-        # The install() helper calls register_extensions(), which appends to
-        # ext_mod._extensions["_routers"] — but load_extensions() moves _routers out
-        # of _extensions into ext_mod._routers.  Manually mirror that here:
-        overlay_routers = ext_mod._extensions.pop("_routers", [])
-        ext_mod._routers.extend(overlay_routers)
+        ext_mod._routers.extend(ext_mod._extensions.pop("_routers", []))
 
         try:
-            # Mirror the lifespan's bootstrap(app=app) router-include step:
-            #   for ext_router in get_extension_routers():
-            #       app.include_router(ext_router)
-            for ext_router in ext_mod.get_extension_routers():
-                app.include_router(ext_router)
-
-            # Clear the cache so FastAPI regenerates the spec with the new route.
-            app.openapi_schema = None
-            spec = app.openapi()
+            spec = _spec_with_registered_routers(_SENTINEL_PATH)
 
             assert _path_present(spec, _SENTINEL_PATH), (
                 f"Sentinel path '{_SENTINEL_PATH}' was NOT found in the spec after "
@@ -210,39 +157,42 @@ class TestOpenAPIOverlayBoundary:
             )
 
         finally:
-            # Teardown: undo the include_router by rebuilding the route list without
-            # the dummy overlay routes.  FastAPI does not support removing routes, so
-            # we reset openapi_schema — the router object itself stays but _reset_openapi_schema_cache
-            # autouse fixture will clear it.  The registry is restored via uninstall().
-            app.openapi_schema = None
             ext_mod._routers.clear()
             uninstall(ext_mod._extensions, saved)
 
-    def test_regression_intent(self):
-        """Documents that moving include_router to import time would break the boundary.
-
-        This is a static-analysis comment encoded as a runtime assertion.  The assertion
-        itself is trivially true (it checks a string constant), but the comment is the
-        load-bearing artifact: it tells the next refactorer WHY the ABSENT test exists
-        and what would break if they move the include_router call.
-
-        If ``test_sentinel_absent_without_lifespan`` ever starts failing with a message
-        about a sentinel path being present in the no-lifespan spec, the cause is almost
-        certainly that someone moved an ``app.include_router(overlay_router)`` call from
-        inside the lifespan to module level — inadvertently leaking overlay schemas into
-        the public SDK.
-        """
-        # The open-core SDK boundary is maintained by this invariant:
-        #   overlay routers are included ONLY inside the FastAPI lifespan.
-        # Moving include_router to import time would:
-        #   1. Flip test_sentinel_absent_without_lifespan RED (path appears in spec).
-        #   2. Cause dump_openapi.py → openapi.json to contain overlay routes.
-        #   3. Cause make sdks-check CI to publish overlay schemas in @geolens/sdk.
-        boundary_maintained_by = "lifespan-only include_router"
-        assert boundary_maintained_by == "lifespan-only include_router", (
-            "This assertion should never fail.  If test_sentinel_absent_without_lifespan "
-            "fails, the open-core boundary was broken — see module docstring. OCG-01."
+    def test_overlay_reads_prior_providers_during_discovery(self):
+        """A dependent loader must see earlier registrations through Core accessors."""
+        from app.platform.extensions import (
+            get_identity_extension,
+            get_permission_extension,
         )
+        from tests.fixtures.dummy_overlay import register_extensions
+
+        permission, identity = object(), object()
+
+        def foundation(registry):
+            registry.update(permission=permission, identity=identity)
+
+        def dependent(registry):
+            if (
+                get_permission_extension() is permission
+                and get_identity_extension() is identity
+            ):
+                register_extensions(registry)
+
+        spec = _spec_with_registered_routers(
+            _SENTINEL_PATH,
+            discovered=[
+                _test_entry_point("dependent", dependent, 20),
+                _test_entry_point("foundation", foundation, 10),
+            ],
+        )
+        assert _path_present(spec, _SENTINEL_PATH)
+        assert _schema_present(spec, _SENTINEL_SCHEMA)
+
+        public = _get_spec_without_lifespan()
+        assert not _path_present(public, _SENTINEL_PATH)
+        assert not _schema_present(public, _SENTINEL_SCHEMA)
 
 
 # ---------------------------------------------------------------------------
@@ -255,20 +205,7 @@ _CLOUD_SIGNUP_PATH = "/cloud/signup/register/"
 
 
 class TestCloudOpenAPIBoundary:
-    """Extended: cloud control-plane + signup paths are absent without lifespan.
-
-    The cloud overlay registers its routers via the same lazy lifespan mechanism
-    as enterprise overlays (geolens_cloud/__init__.py::_get_routers() → registry
-    ["_routers"] list-slot → load_extensions() drains into ext_mod._routers →
-    lifespan bootstrap calls app.include_router for each).
-
-    Without lifespan, app.openapi() must NOT contain:
-      - /cloud/control-plane/tenants (tenant CRUD routes)
-      - /cloud/signup/register/ (atomic signup)
-
-    After the lifespan-equivalent include (simulated), both paths MUST be present
-    (proves the mechanism is not vacuous).
-    """
+    """Only the runtime schema includes the Cloud routers."""
 
     def test_cloud_routes_absent_without_lifespan(self):
         """ABSENT: cloud control-plane and signup paths must NOT appear without lifespan.
@@ -309,71 +246,23 @@ class TestCloudOpenAPIBoundary:
         )
 
     def test_cloud_routes_present_after_lifespan_include(self):
-        """PRESENT: cloud control-plane and signup paths appear after include_router.
+        """Discover both installed providers through the normal registry loader."""
+        providers = {"geolens_enterprise", "geolens_cloud"}
+        discovered = [
+            ep
+            for ep in entry_points(group="geolens.extensions")
+            if ep.module.split(".")[0] in providers
+        ]
+        installed = {ep.module.split(".")[0] for ep in discovered}
+        if "geolens_cloud" not in installed and find_spec("geolens_cloud") is None:
+            pytest.skip("Cloud is not installed")
+        assert installed == providers, (
+            f"Missing extension entry points: {providers - installed}"
+        )
 
-        Proves the mechanism is correct and test_cloud_routes_absent_without_lifespan
-        is not vacuously green:
+        spec = _spec_with_registered_routers(
+            _CLOUD_CONTROL_PLANE_PATH, _CLOUD_SIGNUP_PATH, discovered=discovered
+        )
 
-        1. Install the cloud overlay routers by importing and calling the cloud
-           register_extensions function (simulates the lifespan loading the cloud entry point).
-        2. Extract the routers from the registry and include them via app.include_router.
-        3. Regenerate the spec and assert cloud paths ARE present.
-        """
-        from app.api.main import app
-
-        # Clear cache so app.openapi() regenerates from current routes.
-        app.openapi_schema = None
-
-        # Install cloud routers by simulating what load_extensions + lifespan do.
-        # We bypass entry_points (which is patched to empty by _clean_extension_registry)
-        # and directly call the cloud register_extensions function.
-        try:
-            from geolens_cloud import register_extensions as cloud_register
-        except ImportError:
-            pytest.skip(
-                "geolens_cloud is not installed in the core venv — "
-                "run the gate with cloud editable-installed to verify OCG-01 PRESENT test"
-            )
-
-        # Call register_extensions on a temporary registry to extract _routers
-        tmp_registry: dict = {}
-        # Pre-seed with mock slots so wrappers have something to wrap
-        tmp_registry["permission"] = MagicMock(name="mock_perm")
-        tmp_registry["identity"] = MagicMock(name="mock_identity")
-        tmp_registry["processing_port"] = MagicMock(name="mock_processing")
-        tmp_registry["catalog_port"] = MagicMock(name="mock_catalog")
-
-        cloud_register(tmp_registry)
-
-        # Extract the routers cloud registered
-        cloud_routers = tmp_registry.get("_routers", [])
-
-        if not cloud_routers:
-            pytest.skip(
-                "Cloud register_extensions returned no routers — nothing to test"
-            )
-
-        try:
-            for ext_router in cloud_routers:
-                app.include_router(ext_router)
-
-            # Regenerate spec with the new routes.
-            app.openapi_schema = None
-            spec = app.openapi()
-
-            assert _path_present(spec, _CLOUD_CONTROL_PLANE_PATH), (
-                f"Cloud control-plane path '{_CLOUD_CONTROL_PLANE_PATH}' NOT found "
-                f"in spec after include_router — the cloud router was not registered "
-                f"correctly. References: OCG-01"
-            )
-            assert _path_present(spec, _CLOUD_SIGNUP_PATH), (
-                f"Cloud signup path '{_CLOUD_SIGNUP_PATH}' NOT found in spec after "
-                f"include_router — the signup router was not registered correctly. "
-                f"References: OCG-01"
-            )
-
-        finally:
-            # Teardown: clear the cached schema so the route addition does not
-            # persist to subsequent tests (routes stay on the app object but
-            # _reset_openapi_schema_cache autouse fixture clears the cache).
-            app.openapi_schema = None
+        assert _path_present(spec, _CLOUD_CONTROL_PLANE_PATH)
+        assert _path_present(spec, _CLOUD_SIGNUP_PATH)

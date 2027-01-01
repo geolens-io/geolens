@@ -11,52 +11,79 @@ and releases use semantic versioning.
 
 - Importing or migrating an ArcGIS web map now keeps the opacity set on each layer. It used to be multiplied by the service's transparency, so some layers came out too faint.
 
-## [1.38.0] - 2026-12-26
+## [1.38.0] - 2027-01-01
 
-1.38.0 adds eight migrations, 0114 to 0121. Two of them change existing rows.
-0114 pauses every row retention rule until an owner or admin saves it again.
-0119 removes account names from the lineage sentences that analysis tools
-wrote. Each stops if row-level security applies to the migration role on its
-table, without changing that table's rows. If 0119 stops, the migrations
-before it have already run, so retention stays paused: fix the role, then
-follow the [recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
-before you retry. The others add tables and indexes, and 0115 replaces two
-search indexes. In a rolling upgrade, 1.37.0 API instances keep serving while
-the migrations run, but stop every 1.37.0 worker first. `scripts/upgrade.sh`
-stops the API and the worker, as before. `EXTENSION_API_VERSION` stays at 31.
-Publish manifest version 2 is still a preview and may change in any release;
-version 1 is stable.
+The catalog's **Needs attention** filter shows missing sources and failed
+refreshes for datasets you can edit. On a tablet, tap **Layers** in the
+map builder to open the full layer list when the sidebar collapses.
 
-REST contract changes, each described below: callers with no session or API key
-get null for the account fields on datasets, records, collections, maps and
-stories; saving a rate limit, page size or upload limit refuses booleans and
-fractions; export requests answer 429 with `Retry-After` when every export slot
-is busy, and so do tile requests past the render limit; a filter on a column
-that a table no longer has answers 400 on export; `POST
-/api/services/stac/import` rolls back the whole batch when its caller loses
-access; `POST /api/ingest/register/` answers 409 when the caller's account is
-busy; `GET /api/maps/{id}` can answer a retryable 409, `catalog_lock_conflict`;
-a map write that resends a layer whose dataset the caller can no longer read
-answers 403, and one that could remove a layer its draft never showed answers
-409; renaming a collection to a name in use answers 409, and
-`"description": null` in a collection PATCH now clears the description; an edit
-the database refuses, such as one through a read-only view, answers 400;
-renaming a dataset column also updates the saved maps that use it and answers
-409 while a map with a layer on the dataset is being saved; a record
-distribution with an unsupported type answers 422. When the preview lists
-several layers and a choice is required, `POST /api/ingest/commit/{job_id}`
-without `layer_name` answers 422. Without that list the job can fail after a
-202. The settings 422 no longer repeats the refused value.
+**Upgrading from 1.37?** Start with the [checklist](UPGRADING.md#from-137).
+Pause scheduled publishes of version 2 manifests. The first run can undo
+sharing changes made in GeoLens. The guide also covers running jobs,
+service imports that hold credentials, reserved export folders, the
+PostgreSQL 18.7 restart and recovery after a partial upgrade.
 
-The CLI now refuses some instance URLs and credentials that 1.37 accepted, and
-the MCP server refuses the same URLs, both described below. The CLI's exit
-codes also change when it can't read a server reply, so check scripts that
-retry on 4 or 5. `docker compose stop` lets the API and worker finish their
-work, though not on the stop that replaces the 1.37 containers.
+In a rolling upgrade, **stop every 1.37 worker** before you run migrations
+0114 to 0121. Keep those workers stopped until you replace them. Running
+1.37 API instances can keep serving during migration, but don't restart
+them on the new schema. `scripts/upgrade.sh` stops both the API and the
+worker. From 1.38, `docker compose stop` gives them time to finish work.
+The stop that replaces the 1.37 containers still interrupts running jobs.
 
-Read `UPGRADING.md` before you start. It covers running jobs, service imports
-that hold credentials, the reserved export directories, the PostgreSQL 18.7
-restart and what to do when an upgrade fails partway.
+Two of the eight migrations change existing rows.
+
+- **0114 pauses every row retention rule.** Wait until every API instance
+  runs 1.38. An owner or admin with `edit_metadata` should then check the
+  date column and the number of rows due for deletion. Saving the rule
+  resumes it.
+- **0119 removes account names** from analysis lineage sentences that
+  still match the generated text.
+
+Each of these migrations stops before changing rows if row-level security
+applies to the migration role on its table. If 0119 stops, the earlier
+migrations have already run and retention stays paused. Fix the role and
+follow the
+[recovery steps](RUNBOOK.md#10-routine-version-upgrade-outage-and-rollback)
+before retrying. The other migrations add tables and indexes. Migration
+0115 also replaces two search indexes.
+
+The CLI rejects some instance URLs and credentials that 1.37 accepted.
+The MCP server rejects the same URLs.
+[Check CLI retries](UPGRADING.md#check-cli-retries) if your scripts retry
+on exit code 4 or 5. `EXTENSION_API_VERSION` stays at 31. Publish manifest
+version 1 is stable. Version 2 remains a preview and may change in any release.
+
+**REST contract changes**
+
+- **Anonymous reads.** On datasets, records, collections, maps and stories,
+  callers without a session or API key get `null` for creator and editor
+  IDs and names. `created_by_display` returns a label such as `Restricted user`.
+- **Settings.** Saving or importing a rate limit, the OGC page size or the
+  upload size limit rejects booleans and fractions. A 422 response from
+  `PUT /api/settings/` no longer repeats the rejected value.
+- **Exports and tiles.** When all export slots are busy, requests for missing
+  or expired exports return 429 with `Retry-After`. Fresh cached exports
+  remain available. Tile requests can get a 429 with `Retry-After` sooner,
+  because the default render limit falls from ten to four per API process.
+  An export filter on a missing column returns 400.
+- **Imports.** `POST /api/services/stac/import` rolls back the entire batch
+  if the caller loses access (401 or 403) or the caller's account is busy
+  (409). `POST /api/ingest/register/` also returns 409 for a busy account.
+- **Layer selection.** If the preview lists several layers and requires a
+  choice, `POST /api/ingest/commit/{job_id}` returns 422 without
+  `layer_name`. Without that list, the job can fail with `layer_required`
+  after a 202.
+- **Maps.** `GET /api/maps/{id}` can return a retryable 409
+  (`catalog_lock_conflict`). A write returns 403 if it resends a layer whose
+  dataset the caller can no longer read, or 409 if it could remove a layer
+  the draft never showed.
+- **Collections.** Renaming a collection to a name in use returns 409.
+  Sending `"description": null` in a collection PATCH clears the description.
+- **Dataset edits.** Writes to read-only views or generated columns return
+  400. Renaming a column updates the saved map layers GeoLens can rewrite.
+  Check `maps_not_updated` for the number of maps left unchanged. The
+  rename returns 409 while a map with a layer on the dataset is being saved.
+- **Records.** A distribution with an unsupported type returns 422.
 
 ### Added
 
@@ -385,7 +412,11 @@ restart and what to do when an upgrade fails partway.
   may have started, so check it before retrying on 4 or 5. There are two
   exceptions. `admin users import` names the user who may exist under
   `unconfirmed`. `workspace export` and `arcgis migrate` don't set it when they
-  can't read the status of work they are following, and a rerun follows that work.
+  can't read the status of work they are following. A rerun of `arcgis migrate`
+  uses its saved state. `workspace export` resumes a saved export only while
+  it's queued, running or ready. In any other state, or when a file of a
+  ready export was gone during the download, a retry with `--yes` can start
+  a new snapshot without asking.
 - `POST /api/ingest/manifest/apply` identifies a spare upload by
   `unused_upload_id` when a dataset is unchanged or only its sharing changes.
   The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only
@@ -400,6 +431,24 @@ restart and what to do when an upgrade fails partway.
 
 ### Fixed
 
+- On short maps, feature popups stay still with reduced motion and the arrow no longer covers field values.
+- On the dataset map, you can keep editing a shape while it saves and undo
+  later edits back to the saved shape. The map asks before discarding a drag
+  that changed the shape. A late response can no longer replace your new
+  selection or interrupt a drawing.
+- If you try to save attributes or delete a feature after someone replaces
+  the dataset, the map keeps your unsaved changes to the shape and warns
+  you that the data changed.
+- In the map builder, elevation icons use the theme's raster colors. New
+  layers fade in and panel controls follow the theme's transition speed.
+- **Opening the discard dialog stops a drag on the dataset map.** The
+  feature stays where you left it as you move the pointer to the dialog.
+  Releasing the right mouse button over a vertex after pressing it outside
+  the map no longer deletes that vertex.
+- **Shift-dragging over a selected shape zooms the dataset map without
+  moving the shape.** Pressing Delete on the map no longer removes the
+  shape from your current edit. To delete it, choose **Delete feature**
+  on the drawing toolbar and confirm.
 - If the browser restores graphics while a map is opening, the editor
   and viewer can finish loading the map without a page reload.
 - The feature attribute window stays visible when the dataset map is full
@@ -515,7 +564,7 @@ restart and what to do when an upgrade fails partway.
   used to go back one mouse movement at a time.
 - `scripts/seed-showcase.py --prune-userdata --execute` now keeps every dataset
   titled "Manhattan Building Heights", whoever owns it. The Manhattan map
-  examples use that layer.
+  examples use that layer. (thanks @swastiktawate, #4603)
 - `geolens publish` no longer imports only the last layer of a file with
   several and reports success. When more than one has features it lists the
   layers and exits 2, and the new `--layer` option picks one. `geolens replace`
@@ -573,6 +622,27 @@ restart and what to do when an upgrade fails partway.
   `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to
   `PUBLIC_APP_URL` plus `/api`, and a `PUBLIC_BASE_URL` set on its own works
   again. See [Check the public API address](UPGRADING.md#check-the-public-api-address).
+- `POST /api/query/` and the MCP `query` tool answer 422 and say what is wrong
+  when PostgreSQL refuses the caller's SQL, such as a misspelled column or table
+  alias, or a function given the wrong types. They used to answer 500 "Query
+  failed". A dataset whose table is gone answers 404, like a table that doesn't
+  exist.
+- Ask AI no longer writes the regular expression operators `~` and `~*`, which
+  GeoLens refuses in a query. It uses `ILIKE` and `SIMILAR TO`.
+- SQL pasted from a document, with non-breaking spaces between its words, runs.
+  Comments are dropped before the query runs.
+- A cast in a caller's query can name the common types of PostgreSQL, PostGIS and
+  pgvector only, and the refusal names the type. Compare an enum column as text, such
+  as `status::text = 'open'`.
+- A caller's query can read a field from a table or its alias only, not from an
+  expression, and can't call a function in FROM. An alias or CTE called `data`
+  can't qualify a column. A name that starts with `pg_` can only be a column written
+  with an alias of its table. A column named like a refused function of a whole row,
+  such as `json_agg`, has to be written without its table or alias.
+- A caller's query has to write a named argument with `=>` instead of `:=`, an
+  operator without `OPERATOR(...)`, and a table without the database name. It
+  can't call `JSON_VALUE`. [Check your saved
+  queries](UPGRADING.md#upgrading-to-138).
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
@@ -904,6 +974,10 @@ restart and what to do when an upgrade fails partway.
   closes after it stops the API and worker but before it saves the rollback
   record. Once the migration succeeds, a closed output pipe no longer stops
   the new release from starting.
+- `scripts/upgrade.sh` no longer builds or starts `db` when you use an external
+  database and your Compose override removes `db` or puts it in an inactive
+  profile. Before, a removed `db` could stop the upgrade, and an inactive one
+  could be started. If `db` is still active, the script updates it as before.
 - The installer and upgrade script check that the migration completed and
   all services in the active Compose profiles are present. Both the API and
   worker must pass `/health/ready` before either script reports readiness.
@@ -1478,6 +1552,19 @@ restart and what to do when an upgrade fails partway.
 
 ### Security
 
+- Someone with permission to run SQL queries could read tables they can't open,
+  and learn which tables and columns exist. This affects 1.2.0 to 1.37.0 and is
+  fixed: a query now reaches only the tables its caller can open.
+- In 1.31.0 to 1.37.0, a query could run functions that GeoLens refuses and use
+  them to drop the database role that limits what a query can read. Any signed-in
+  account allowed to use `POST /api/query/`, AI chat or the MCP `query` tool could
+  then read every table in the database, including user accounts and the stored
+  hashes of passwords and API keys. In a default Docker Compose installation
+  GeoLens connects as a PostgreSQL superuser, so the query could also read files
+  on the database server. The transaction was read-only, so it couldn't change
+  table data. An update of the SQL parser left part of a query unchecked. GeoLens
+  now refuses a query if any name, text, function call or subquery in it wasn't
+  checked.
 - A refused `PUT /api/settings/` value no longer appears in the 422 `detail`.
   The detail still starts with `Validation error for '<key>': `. After that it
   gives pydantic's message without the input, the validator's own sentence

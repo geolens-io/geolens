@@ -326,7 +326,7 @@ export function getLayerColors(facts: LegendFacts | null): string[] {
 export function RasterGlyphChip({ glyph }: { glyph: string }) {
   return (
     <span
-      className="flex items-center justify-center h-[22px] w-[22px] shrink-0 rounded-sm bg-[--type-raster-bg] text-[--type-raster] text-xs font-semibold"
+      className="flex items-center justify-center h-[22px] w-[22px] shrink-0 rounded-sm bg-type-raster-bg text-type-raster text-xs font-semibold"
       aria-hidden="true"
     >
       {glyph}

@@ -15,6 +15,8 @@ of what it DOES teach must be exactly what the sandbox admits: the output of
 
 import re
 
+import pytest
+
 from app.platform.analysis_sql import MAX_BUFFER_METERS, render_geodesic_buffer
 from app.platform.sandbox.validator import validate_sql
 from app.processing.ai.buffer_marker import expand_buffer_markers
@@ -167,3 +169,70 @@ def test_rendered_buffer_expression_validates():
         "FROM data.stations s\nLIMIT 100"
     )
     assert result.tables == {("data", "stations")}
+
+
+# Names in the prompt that a parenthesis follows and that aren't functions.
+_NOT_A_FUNCTION = {"O", "geometry", "vector"}
+# Functions whose call needs more than one argument, or a particular kind.
+_CALLS = {
+    "AGE": "AGE(t.a, t.b)",
+    "DATE_TRUNC": "DATE_TRUNC('month', t.a)",
+    "EXTRACT": "EXTRACT(YEAR FROM t.a)",
+    "NOW": "NOW()",
+    "ST_Buffer": "ST_Buffer(t.geom_4326, 1)",
+    "ST_Distance": "ST_Distance(t.a, t.b)",
+    "ST_MakePoint": "ST_MakePoint(t.a, t.b)",
+    "ST_Union": "ST_Union(t.a, t.b)",
+    "geolens_buffer": "geolens_buffer(t.geom_4326, 1000)",
+}
+
+
+def _named_functions() -> list[str]:
+    names = set(re.findall(r"\b([A-Za-z_]\w*)\(", SQL_SYSTEM_PROMPT))
+    return sorted(names - _NOT_A_FUNCTION)
+
+
+def _named_operators() -> list[str]:
+    signs = set(re.findall(r"(?<=\s)[-~<>=!%&|@^*]+(?=\s)", SQL_SYSTEM_PROMPT))
+    # A result type's arrow, a comment and a list item.
+    return sorted(signs - {"->", "--", "-"})
+
+
+def _text_conditions() -> list[str]:
+    return re.findall(r"\bcolumn \S+(?: TO)? '[^']*'", SQL_SYSTEM_PROMPT)
+
+
+def _examples() -> list[str]:
+    section = SQL_SYSTEM_PROMPT.split("## Example Queries")[1]
+    section = section.split("-- Common Mistakes")[0]
+    section = re.sub(r"^--.*$", "", section, flags=re.MULTILINE)
+    return [part.strip() for part in section.split(";") if part.strip()]
+
+
+def test_the_prompt_is_read_for_what_it_names():
+    assert {"ST_Area", "similarity", "COUNT", "cos"} <= set(_named_functions())
+    assert {"=", "%", "<->", "<=>"} <= set(_named_operators())
+    named = {condition.split()[1] for condition in _text_conditions()}
+    assert {"ILIKE", "%", "SIMILAR"} <= named
+    assert len(_examples()) > 5
+
+
+@pytest.mark.parametrize("name", _named_functions())
+def test_every_function_the_prompt_names_is_allowed(name):
+    call = _CALLS.get(name, f"{name}(t.a)")
+    validate_sql(expand_buffer_markers(f"SELECT {call} AS x FROM data.t t"))
+
+
+@pytest.mark.parametrize("operator", _named_operators())
+def test_every_operator_the_prompt_names_is_allowed(operator):
+    validate_sql(f"SELECT t.a {operator} t.b AS x FROM data.t t")
+
+
+@pytest.mark.parametrize("condition", _text_conditions())
+def test_every_text_condition_in_the_prompt_is_allowed(condition):
+    validate_sql(f"SELECT t.a FROM data.t t WHERE {condition}")
+
+
+@pytest.mark.parametrize("example", _examples(), ids=lambda _: "example")
+def test_every_example_in_the_prompt_is_allowed(example):
+    validate_sql(expand_buffer_markers(example))

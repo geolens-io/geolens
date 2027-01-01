@@ -247,7 +247,7 @@ const DraggableDatasetRow = memo(function DraggableDatasetRow({
           onClick={() => setExpandedRowId(expanded ? null : rowId)}
         >
           <ChevronRight className={cn(
-            'h-3.5 w-3.5 transition-transform duration-[--motion-fast]',
+            'h-3.5 w-3.5 transition-transform duration-(--motion-fast)',
             expanded ? 'rotate-90' : 'rtl-mirror',
           )} />
         </button>

@@ -11,8 +11,9 @@ class SandboxError(Exception):
     """Sandbox validation or execution error.
 
     Categories:
-        - invalid_query: SQL is not a valid single SELECT
-        - table_not_accessible: Table not in user's RBAC allowlist
+        - invalid_query: SQL is not a valid single SELECT, or PostgreSQL
+          refused what the caller wrote
+        - table_not_accessible: Table not in user's RBAC allowlist, or gone
         - query_timeout: Query exceeded time limit
         - query_busy: Another query is already running for the caller
         - result_too_large: A result row exceeds the result-byte cap

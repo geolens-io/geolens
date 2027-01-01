@@ -98,6 +98,16 @@ function defaultProps(overrides: Partial<React.ComponentProps<typeof StackRow>> 
 }
 
 describe('StackRow', () => {
+  it('uses the fast fade-in only while the row is fresh', () => {
+    const props = defaultProps();
+    const { rerender } = render(<StackRow {...props} isFresh />);
+    const row = document.getElementById(`stack-row-${props.layer.id}`);
+    expect(row).toHaveClass('animate-in', 'fade-in', 'animation-duration-(--motion-fast)');
+
+    rerender(<StackRow {...props} isFresh={false} />);
+    expect(row).not.toHaveClass('animate-in');
+  });
+
   describe('keyboard reorder mode (fix #759)', () => {
     const gripName = 'Drag to reorder Population';
 
@@ -527,7 +537,7 @@ describe('DEM type icon', () => {
     const { container } = render(<StackRow {...defaultProps({ layer })} />);
 
     // Expect the ⛰ glyph to appear in the type icon span
-    const iconSpan = container.querySelector('.bg-\\[--type-raster-bg\\]');
+    const iconSpan = container.querySelector('.bg-type-raster-bg');
     expect(iconSpan).toBeTruthy();
     expect(iconSpan?.textContent?.trim()).toBe('⛰');
   });
@@ -540,7 +550,7 @@ describe('DEM type icon', () => {
     });
     const { container } = render(<StackRow {...defaultProps({ layer })} />);
 
-    const iconSpan = container.querySelector('.bg-\\[--type-raster-bg\\]');
+    const iconSpan = container.querySelector('.bg-type-raster-bg');
     expect(iconSpan).toBeTruthy();
     expect(iconSpan?.textContent?.trim()).toBe('◬');
   });
@@ -552,7 +562,7 @@ describe('DEM type icon', () => {
     });
     const { container } = render(<StackRow {...defaultProps({ layer })} />);
 
-    const iconSpan = container.querySelector('.bg-\\[--type-raster-bg\\]');
+    const iconSpan = container.querySelector('.bg-type-raster-bg');
     expect(iconSpan).toBeTruthy();
     expect(iconSpan?.textContent?.trim()).toBe('▦');
   });
@@ -568,7 +578,7 @@ describe('DEM type icon', () => {
     });
     const { container } = render(<StackRow {...defaultProps({ layer })} />);
 
-    const iconSpan = container.querySelector('.bg-\\[--type-raster-bg\\]');
+    const iconSpan = container.querySelector('.bg-type-raster-bg');
     expect(iconSpan).toBeTruthy();
     expect(iconSpan?.textContent?.trim()).toBe('▦');
   });
@@ -591,7 +601,7 @@ describe('DEM type icon', () => {
   });
 
   // Test 6: DEM type icon uses raster color tokens for all three glyphs
-  it('DEM type icon uses bg-[--type-raster-bg] and text-[--type-raster] tokens for all modes', () => {
+  it('DEM type icon uses bg-type-raster-bg and text-type-raster tokens for all modes', () => {
     const modes = [
       { style_config: null, expected: '▦' },
       { style_config: { render_mode: 'hillshade' }, expected: '⛰' },
@@ -602,13 +612,9 @@ describe('DEM type icon', () => {
       const layer = makeDEMLayerFixture({
         style_config: style_config as unknown as MapLayerResponse['style_config'],
       });
-      const { container, unmount } = render(<StackRow {...defaultProps({ layer })} />);
+      const { unmount } = render(<StackRow {...defaultProps({ layer })} />);
 
-      const iconSpan = container.querySelector('.bg-\\[--type-raster-bg\\]');
-      expect(iconSpan).toBeTruthy();
-      // Should have the text color class too
-      expect(iconSpan?.classList.contains('text-[--type-raster]')).toBe(true);
-      expect(iconSpan?.textContent?.trim()).toBe(expected);
+      expect(screen.getByText(expected)).toHaveClass('bg-type-raster-bg', 'text-type-raster');
 
       unmount();
     }
