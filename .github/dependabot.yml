@@ -44,9 +44,9 @@ updates:
       # comment on the pin in pyproject.toml.
       - dependency-name: "sqlglot"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
-      # authlib 1.10 refuses Microsoft multitenant and Azure AD B2C sign-in unless
-      # GeoLens passes the issuer it expects. Remove this entry with the pin in
-      # pyproject.toml.
+      # authlib 1.10 refuses sign-in through Microsoft's /common and /organizations
+      # endpoints and Azure AD B2C unless GeoLens passes the issuer it expects.
+      # Remove this entry with the pin in pyproject.toml.
       - dependency-name: "authlib"
         update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
