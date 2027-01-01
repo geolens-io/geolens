@@ -464,6 +464,11 @@ access, or views whose rows depend on `current_user`,
 [prepare them for `geolens_reader`](#exports-read-as-geolens_reader) before
 upgrading.
 
+Each database query of a read request also stops after 60 seconds now, where
+signed-in callers and API keys had 300: see
+[the read timeout](#read-requests-stop-after-60-seconds) if your users or scripts
+run long queries.
+
 #### Read requests stop after 60 seconds
 
 From 1.38.1, each database query of a read request stops after 60
@@ -508,11 +513,13 @@ remote account that can only read, and grant it only functions that are safe for
 them to run.
 
 **Foreign tables.** A registered foreign table, a table with a foreign partition
-or inheritance child, or a `security_invoker` view over either needs a user
-mapping on the foreign table's server that `geolens_reader` can use: its own, or
-else the one for `PUBLIC`. With `postgres_fdw`, that mapping normally needs a
-password. Any other view uses its owner's mapping and needs nothing. This lists
-the foreign tables whose server has no mapping for the role and no `PUBLIC`
+or inheritance child, or a view that reads either through a `security_invoker`
+view needs a user mapping on the foreign table's server that `geolens_reader` can
+use: its own, or else the one for `PUBLIC`. The `security_invoker` view can be
+the registered view or one below it, even below an ordinary view. With
+`postgres_fdw`, that mapping normally needs a password. An ordinary view that
+reads the foreign table itself uses its owner's mapping and needs nothing. This
+lists the foreign tables whose server has no mapping for the role and no `PUBLIC`
 mapping with a password:
 
 ```sql
