@@ -36,7 +36,7 @@
   },
   "devDependencies": {
     "@hey-api/openapi-ts": "0.99.0",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2"
   },
   "overrides": {
     "cross-spawn": "^7.1.0",
