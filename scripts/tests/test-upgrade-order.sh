@@ -102,6 +102,11 @@ if [ "$1" = "compose" ]; then
     [ "$1" = "-f" ] && printf '%s\n' "$2" >> "$LOG.files"
     shift 2
   done
+  # Like Compose, `build db` and `up db` act on an inactive service when named.
+  # `exec` still answers, as a container left from before the cutover would.
+  if [ "${DOCKER_DB_SERVICE:-}" = absent ]; then
+    case "$*" in build*\ db|up*\ db) echo "unexpected_db" >> "$LOG"; exit 1 ;; esac
+  fi
   case "$1" in
     version) exit 0 ;;
     stop)    echo "stop_app" >> "$LOG"; await_reader_exit stop
@@ -237,7 +242,12 @@ if [ "$1" = "compose" ]; then
       # existing no-op every other test in this file relies on); only
       # DOCKER_DB_IMAGE_TAG opts a test into driving it.
       case "$*" in
-        *--services*) printf '%s\n' db api worker frontend backup migrate ;;
+        *--services*)
+          case "${DOCKER_DB_SERVICE:-}" in
+            absent) printf '%s\n' api worker frontend migrate ;;
+            unreadable) exit 1 ;;
+            *) printf '%s\n' db api worker frontend backup migrate ;;
+          esac ;;
         *--images*db*)
           [ -n "${DOCKER_DB_IMAGE_TAG:-}" ] && printf '%s\n' "${DOCKER_DB_IMAGE_TAG}"
           ;;
@@ -536,6 +546,7 @@ run_upgrade() {  # $1=migrate mode, rest=args to upgrade.sh
       DOCKER_DB_RUNNING_CONF="${DB_RUNNING_CONF-temp_file_limit = 0}" \
       GIT_DOCKERFILE_SYNC_TEST="${DOCKERFILE_SYNC_TEST:-}" \
       GIT_FETCH_FAIL="${FETCH_FAIL:-}" \
+      DOCKER_DB_SERVICE="${DB_SERVICE:-}" \
       DOCKER_DB_RECREATE_MODE="${DB_RECREATE_MODE:-ok}" \
       DOCKER_DB_IMAGE_TAG="${DB_IMAGE_TAG:-}" \
       DOCKER_CONFIG_OUT="${CONFIG_OUT:-}" \
@@ -2952,6 +2963,58 @@ if [ "$(cat "$WORK/code.txt")" != "0" ] && grep -q 'PostgreSQL 18' "$WORK/out.tx
   ok "a locally cached target tag still refuses a PostgreSQL major change when the fetch fails"
 else
   bad "major mismatch slipped past a failed fetch (exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+fi
+
+# An install on an external database may remove db, put it in an inactive
+# profile or leave it active.
+FETCH_FAIL=
+for marker in missing stale current; do
+  seed_prod_env
+  seed_db_dockerfile
+  case "$marker" in
+    missing) rm -f "$FAKE/.geolens-db-image-built-from" ;;
+    stale) cp "$FAKE/db/Dockerfile" "$FAKE/.geolens-db-image-built-from" ;;
+    current) printf '%s' "$DOCKERFILE_TARGET_FOR_TESTS" > "$FAKE/.geolens-db-image-built-from" ;;
+  esac
+  if [ "$marker" = stale ]; then
+    export DATABASE_URL_OVERRIDE=postgresql://catalog.invalid/geolens
+  else
+    printf '%s\n' 'DATABASE_URL_OVERRIDE=postgresql://catalog.invalid/geolens' >> "$FAKE/.env"
+  fi
+  DB_SERVICE=absent DOCKERFILE_SYNC_TEST=1 run_upgrade ok --external-db-backup-taken 1.2.4
+  unset DATABASE_URL_OVERRIDE
+  if [ "$(cat "$WORK/code.txt")" = 0 ] && [ -n "$(pos_of app_up)" ] \
+     && [ -n "$(pos_of migrate_up)" ] && [ -z "$(pos_of unexpected_db)" ] \
+     && [ -z "$(pos_of backup)" ]; then
+    ok "external upgrade without db leaves it alone ($marker build marker)"
+  else
+    bad "external upgrade without db targeted it or failed ($marker build marker, exit=$(cat "$WORK/code.txt"), calls=$(tr '\n' ',' < "$WORK/calls.log"))"
+  fi
+done
+
+seed_prod_env
+seed_db_dockerfile
+rm -f "$FAKE/.geolens-db-image-built-from"
+printf '%s\n' 'DATABASE_URL_OVERRIDE=postgresql://catalog.invalid/geolens' >> "$FAKE/.env"
+DB_SERVICE=unreadable DOCKERFILE_SYNC_TEST=1 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" != 0 ] && [ -z "$(pos_of stop_app)" ] \
+   && [ -z "$(pos_of db_build)" ] && [ -z "$(pos_of migrate_up)" ] \
+   && grep -q 'Could not list the active Compose services' "$WORK/out.txt"; then
+  ok "an unreadable service list stops an external upgrade before downtime"
+else
+  bad "external upgrade continued without the active service list"
+fi
+
+seed_prod_env
+seed_db_dockerfile
+rm -f "$FAKE/.geolens-db-image-built-from"
+printf '%s\n' 'DATABASE_URL_OVERRIDE=postgresql://catalog.invalid/geolens' >> "$FAKE/.env"
+DB_SERVICE=present DOCKERFILE_SYNC_TEST=1 run_upgrade ok --external-db-backup-taken 1.2.4
+if [ "$(cat "$WORK/code.txt")" = 0 ] && [ -n "$(pos_of db_build)" ] \
+   && [ -n "$(pos_of db_recreate)" ] && [ -z "$(pos_of backup)" ]; then
+  ok "an active db still gets image updates with an external database"
+else
+  bad "external upgrade skipped a required image update for the active db"
 fi
 
 echo "1..$((PASS + FAIL))"
