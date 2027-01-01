@@ -56,7 +56,9 @@ Afterwards:
 2. Once all API instances are upgraded, [review each paused retention
    rule](#review-paused-row-retention). Check the date column and expired
    row count. Resume only rules whose deletions you intend.
-3. Check scripts that use the CLI. Before resuming scheduled publishes,
+3. Check scripts that use the CLI: their
+   [saved addresses and credentials](#upgrading-to-138) and how they
+   [handle retries](#check-cli-retries). Before resuming scheduled publishes,
    [run each version 2 manifest with `dry_run`](#upgrading-to-138) and review
    the sharing changes. `A057` flags datasets that more people could open.
 4. If you run your own PostgreSQL, [turn JIT off](#upgrading-to-138) for the
@@ -64,6 +66,9 @@ Afterwards:
 5. If the next backup fails, look at two [1.38 checks](#upgrading-to-138):
    off-site backups need `s3:GetObject`, and an install that moved all its files
    to a bucket has to confirm that the local volume is empty.
+6. Check scripts that import files. A file with several layers can
+   [need a layer name](#name-the-layer-when-importing-multi-layer-files),
+   and a zipped Shapefile needs its `.shx` and `.dbf` files.
 
 ## Which install do you have?
 
@@ -663,13 +668,6 @@ change can persist even if the dataset update fails. Check `A077` if the
 map wasn't written. If `A052` says a dataset job is still running, send
 the map again after the job succeeds.
 
-When the CLI can't read a server reply, some commands now exit 5 instead of
-1 or 4. A script that retries on 4 or 5 should run these commands with
-`--json` and check `status` first: `unreadable` means the work may have
-started. `geolens admin users import` has no `status`: check `unconfirmed`,
-which names the user who may already exist. The 1.38.0 changelog lists the
-other exception.
-
 3D building layers now follow Layer opacity, on shared maps too. A 3D layer
 changes only if its saved 3D opacity is above its Layer opacity; it then looks
 more transparent. In the builder, 3D mode saved 85%, so look for 3D layers with
@@ -681,6 +679,37 @@ opacity to that value, in the manifest if it publishes the map.
 During a rolling upgrade, GeoLens can show the wrong uploaded icons on maps for
 up to an hour, because a 1.37 server's icon picture stays in the browser's cache
 that long.
+
+#### Check CLI retries
+
+If a script retries on exit code 4 or 5, check how it handles a missing
+or unreadable reply. Some commands now exit 5 instead of 1 or 4 when the
+CLI can't read a reply. A refused connection and a lost reply both still
+give exit code 4. With a lost reply, the server may already be running the
+job.
+
+Put `--json` before the command. For example, to preview a manifest, run
+`geolens --json apply --dry-run "${manifest:?}"` with `manifest` set to
+its path. For `apply`, `publish`, `replace`, `refresh`, `analysis materialize`,
+`workspace export` and `arcgis migrate`, check `status`. If it's
+`unreadable`, check the work in GeoLens before retrying. The output
+includes any IDs the CLI knows.
+
+- For `admin users import`, also use `--json`. Its report has no `status`
+  field. Check `unconfirmed` for a user who may already exist.
+- If `workspace export` or `arcgis migrate` can't read a status update for
+  work it's already following, it doesn't set `status` to `unreadable`.
+  Keep the same output path for an export or the same state file for a
+  migration so the CLI can resume that work.
+
+In JSON mode, `replace` and a new `workspace export` require `--yes`,
+which skips confirmation. An export can resume only while it's queued,
+running or ready. In any other state, such as failed, cancelled or
+expired, rerunning with `--yes` can start a new snapshot. So can a ready
+export if one of its files was gone during the download.
+
+See [Exit codes and retries](cli/README.md#exit-codes-and-retries) for the
+other results.
 
 #### Workspace exports
 
