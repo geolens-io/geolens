@@ -59,8 +59,9 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
   `PUT /api/settings/` no longer repeats the rejected value.
 - **Exports and tiles.** When all export slots are busy, requests for missing
   or expired exports return 429 with `Retry-After`. Fresh cached exports
-  remain available. Tile requests over the render limit also return 429 with
-  `Retry-After`. An export filter on a missing column returns 400.
+  remain available. Tile requests can get a 429 with `Retry-After` sooner,
+  because the default render limit falls from ten to four per API process.
+  An export filter on a missing column returns 400.
 - **Imports.** `POST /api/services/stac/import` rolls back the entire batch
   if the caller loses access (401 or 403) or the caller's account is busy
   (409). `POST /api/ingest/register/` also returns 409 for a busy account.

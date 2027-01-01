@@ -56,7 +56,9 @@ Afterwards:
 2. Once all API instances are upgraded, [review each paused retention
    rule](#review-paused-row-retention). Check the date column and expired
    row count. Resume only rules whose deletions you intend.
-3. [Check CLI retries](#check-cli-retries). Before resuming scheduled publishes,
+3. Check scripts that use the CLI: their
+   [saved addresses and credentials](#upgrading-to-138) and how they
+   [handle retries](#check-cli-retries). Before resuming scheduled publishes,
    [run each version 2 manifest with `dry_run`](#upgrading-to-138) and review
    the sharing changes. `A057` flags datasets that more people could open.
 4. If you run your own PostgreSQL, [turn JIT off](#upgrading-to-138) for the
@@ -64,6 +66,9 @@ Afterwards:
 5. If the next backup fails, look at two [1.38 checks](#upgrading-to-138):
    off-site backups need `s3:GetObject`, and an install that moved all its files
    to a bucket has to confirm that the local volume is empty.
+6. Check scripts that import files. A file with several layers can
+   [need a layer name](#name-the-layer-when-importing-multi-layer-files),
+   and a zipped Shapefile needs its `.shx` and `.dbf` files.
 
 ## Which install do you have?
 
@@ -700,7 +705,8 @@ includes any IDs the CLI knows.
 In JSON mode, `replace` and a new `workspace export` require `--yes`,
 which skips confirmation. An export can resume only while it's queued,
 running or ready. In any other state, such as failed, cancelled or
-expired, rerunning with `--yes` can start a new snapshot.
+expired, rerunning with `--yes` can start a new snapshot. So can a ready
+export if one of its files was gone during the download.
 
 See [Exit codes and retries](cli/README.md#exit-codes-and-retries) for the
 other results.
