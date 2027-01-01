@@ -20,6 +20,8 @@ from typing import Any, Callable, Iterator, Mapping, TypeVar
 
 import typer
 
+from .output import escape_controls
+
 # Stdlib logging, not structlog: unconfigured structlog prints every call to
 # stdout, which would corrupt --json output. A logger with no handler stays
 # silent below WARNING.
@@ -50,7 +52,7 @@ def _report_error(message: str) -> None:
     if output is not None:
         output.error(message)
     else:
-        typer.secho(message, fg="red", err=True)
+        typer.secho(escape_controls(message), fg="red", err=True)
 
 T = TypeVar("T")
 

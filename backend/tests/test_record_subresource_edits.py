@@ -14,10 +14,12 @@ import uuid
 
 import pytest
 from httpx import AsyncClient
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.modules.audit.models import AuditLog
 from app.modules.catalog.datasets.domain.models import Record
+from app.modules.catalog.records.schemas import DistributionCreate, DistributionUpdate
 from tests.factories import create_dataset, get_user_id
 
 
@@ -58,6 +60,19 @@ async def _create_distribution(client: AsyncClient, record_id, headers) -> str:
     )
     assert resp.status_code in (200, 201), resp.text
     return resp.json()["id"]
+
+
+@pytest.mark.parametrize("model", [DistributionCreate, DistributionUpdate])
+@pytest.mark.parametrize("control", ["\n", "\r", "\t", "\x1b", "\x03", "\x7f", "\x85"])
+@pytest.mark.parametrize("where", ["https://h.example/a{}b", "https://h.example/a{}"])
+def test_distribution_url_with_a_control_character_is_refused(
+    model, control, where
+) -> None:
+    fields = {"distribution_type": "download", "format": "GeoJSON"}
+    with pytest.raises(ValidationError, match="must not contain control characters"):
+        model(**fields, url=where.format(control))
+    url = "https://h.example/caf\u00e9?q=a%0Ab"
+    assert model(**fields, url=url).url == url
 
 
 @pytest.mark.anyio

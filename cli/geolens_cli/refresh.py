@@ -31,6 +31,7 @@ from ._sdk_helpers import (
     submit_work,
     unwrap,
 )
+from .output import escape_controls
 
 REFRESH_ACCEPTED_STATUS = 202
 DATASET_STATUS_OK = 200
@@ -782,7 +783,7 @@ def render_job_status(console: Any, payload: Mapping[str, Any]) -> None:
         ("Error", "error_message"),
     ):
         if payload.get(key):
-            table.add_row(label, Text(payload[key]))
+            table.add_row(label, Text(escape_controls(payload[key])))
     console.print(table)
 
 
@@ -833,7 +834,7 @@ def render_dataset_status(console: Any, payload: Mapping[str, Any]) -> None:
         ("Update frequency", _display(payload.get("update_frequency"))),
     )
     for label, value in rows:
-        table.add_row(label, value)
+        table.add_row(label, Text(escape_controls(value)))
     console.print(table)
 
 

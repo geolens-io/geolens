@@ -588,6 +588,10 @@ level. The logs sample 1% of lookups with a table name matching
 `[a-z][a-z0-9_]{0,62}`. They omit names starting with an underscore, including
 those generated from dataset titles that start with a digit.
 
+`POST` and `PATCH` under `/api/records/{record_id}/distributions/` now answer
+422 when `url` contains a control character such as a line break. Stored
+addresses keep working, but remove the character before sending one back.
+
 The 1.38 CLI refuses an instance URL that contains a username, a password or an
 unusable port, or names no host, and a token or API key with surrounding
 whitespace or non-ASCII characters. An empty `--token` or `--api-key` is refused too, where it used to

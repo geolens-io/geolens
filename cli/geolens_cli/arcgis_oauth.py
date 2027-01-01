@@ -40,6 +40,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from . import auth as _auth
 from . import config as _config
 from .arcgis_portal import PortalClient, PortalError, Redactor
+from .output import escape_controls
 
 if os.name == "nt":
     import msvcrt
@@ -102,7 +103,7 @@ def _free_port() -> int:
 
 
 def _notify(message: str) -> None:
-    print(message, file=sys.stderr, flush=True)
+    print(escape_controls(message), file=sys.stderr, flush=True)
 
 
 def _seconds(value: Any) -> float | None:

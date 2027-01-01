@@ -13,6 +13,7 @@ requests: it resumes from the state file's recorded pass.
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from collections.abc import Mapping
 from typing import Any
@@ -100,10 +101,15 @@ def _auth(ctx: MigrationContext, row: Mapping[str, Any], url: str) -> Any:
         raise ItemFailed("the item is not public and the run has no ArcGIS token")
     if not _trusted(ctx, url):
         host = urlsplit(url).hostname or url
+        # People paste the suggestion into a shell, so it names no other host.
+        advice = (
+            f"if it is a federated server, rerun with --trust-service-host {host}"
+            if re.fullmatch(r"\w[\w.-]*", host)
+            else "its host name can't be used in a command"
+        )
         raise ItemFailed(
-            f"the service host {host} is not one of the organization's servers, "
-            "so the ArcGIS token was not sent; if it is a federated server, "
-            f"rerun with --trust-service-host {host}"
+            f"the service host {host!r} is not one of the organization's servers, "
+            f"so the ArcGIS token was not sent; {advice}"
         )
     return ctx.portal.service_auth()
 

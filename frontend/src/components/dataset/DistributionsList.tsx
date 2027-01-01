@@ -441,8 +441,9 @@ function DuckDbHint({
 }) {
   const { t } = useTranslation('dataset');
   const saved = distributionFilename(distribution, datasetTitle);
-  // A single quote must be doubled to stay a valid DuckDB string literal.
-  const file = saved.replace(/'/g, "''");
+  // A single quote must be doubled to stay a valid DuckDB string literal. A
+  // control character could act on the terminal the snippet is pasted into.
+  const file = saved.replace(/\p{Cc}/gu, '').replace(/'/g, "''");
   const snippet = `INSTALL spatial; LOAD spatial;\nSELECT * FROM '${file}' LIMIT 10;`;
 
   return (

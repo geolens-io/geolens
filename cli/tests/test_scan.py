@@ -150,6 +150,19 @@ class TestCliInvocation:
         result = runner.invoke(app, ["scan", str(sample_tree)])
         assert result.exit_code == 0, result.output
 
+    def test_scan_prints_markup_in_names_as_text(
+        self, runner, tmp_path, monkeypatch
+    ) -> None:
+        monkeypatch.setenv("COLUMNS", "200")
+        folder = tmp_path / "[b]maps"
+        folder.mkdir()
+        (folder / "[link=h]a[b].geojson").write_text("{}")
+        monkeypatch.chdir(tmp_path)
+        result = runner.invoke(app, ["scan", folder.name])
+        assert result.exit_code == 0, result.output
+        assert "Scan: [b]maps" in result.output
+        assert "[link=h]a[b].geojson" in result.output
+
     def test_scan_exits_0_when_all_unsupported(self, runner, tmp_path) -> None:
         (tmp_path / "x.txt").write_text("hi")
         result = runner.invoke(app, ["scan", str(tmp_path)])

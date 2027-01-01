@@ -21,7 +21,9 @@ from typing import Annotated, Any, NoReturn, Optional
 
 import typer
 from keyring.errors import KeyringError
+from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
 from . import admin_users as _admin_users
 from . import analysis as _analysis
@@ -540,7 +542,12 @@ def _upload_manifest_sources(
 
         def describe(number: int, total: int, file: Path) -> None:
             progress.update(
-                task, description=f"Uploading {file.name} ({number}/{total})..."
+                task,
+                description=escape(
+                    _output.escape_controls(
+                        f"Uploading {file.name} ({number}/{total})..."
+                    )
+                ),
             )
 
         try:
@@ -1590,7 +1597,7 @@ def scan(
         state.output.json(payload)
         return
 
-    table = Table(title=f"Scan: {directory}")
+    table = Table(title=f"Scan: {escape(str(directory))}")
     table.add_column("PATH", overflow="fold")
     table.add_column("FORMAT")
     table.add_column("INGEST?")
@@ -1602,7 +1609,12 @@ def scan(
             rel = item.path.relative_to(directory)
         except ValueError:
             rel = item.path
-        table.add_row(str(rel), item.format, ingest_marker)
+        table.add_row(
+            *(
+                Text(_output.escape_controls(cell))
+                for cell in (str(rel), item.format, ingest_marker)
+            )
+        )
 
     # Use the Formatter's public stdout console so NO_COLOR is honored;
     # Formatter.success is for messages, not tables.
@@ -1723,7 +1735,9 @@ def publish(
         if job_id is None:
             state.output.error("Upload did not return a job_id; cannot proceed.")
             raise typer.Exit(EXIT_GENERIC)
-        progress.update(t1, description=f"Uploaded (job_id={job_id})")
+        progress.update(
+            t1, description=_output.escape_controls(f"Uploaded (job_id={job_id})")
+        )
 
         # Stage 2: preview. The backend runs run_ogrinfo_preview() here, bounded by
         # OGRINFO_TIMEOUT_SECONDS = 300s, which can outlast the plain 30s bound even
@@ -2427,7 +2441,10 @@ def replace(
         review_fingerprint = None
         if not yes:
             if not typer.confirm(
-                f"Replace dataset {dataset_uuid}'s data with {file}?", err=True
+                _output.escape_controls(
+                    f"Replace dataset {dataset_uuid}'s data with {file}?"
+                ),
+                err=True,
             ):
                 state.output.error("Replace cancelled; no changes were made.")
                 raise typer.Exit(EXIT_GENERIC)
