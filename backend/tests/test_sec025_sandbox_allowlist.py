@@ -1366,6 +1366,20 @@ class TestCanonicalBufferExemptionIsScoped:
     def test_up_to_the_cap_still_validates(self):
         _assert_allows(self._n_buffers(_MAX_BUFFER_MATCH_ATTEMPTS))
 
+    def test_each_buffer_is_matched_once(self, monkeypatch):
+        from app.platform.sandbox import validator
+
+        matched = []
+        match = validator._matches_canonical_buffer
+
+        def _counting(node):
+            matched.append(node)
+            return match(node)
+
+        monkeypatch.setattr(validator, "_matches_canonical_buffer", _counting)
+        _assert_allows(self._n_buffers(3))
+        assert len(matched) == 3
+
     def test_match_attempts_are_capped(self):
         """Each match re-renders and re-parses ~4 KB of SQL, so a statement
         stuffed with buffer-shaped scaffolds must not turn the validator into

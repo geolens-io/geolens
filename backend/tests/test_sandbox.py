@@ -482,7 +482,10 @@ class TestReadOnlyTransaction:
                 "INSERT INTO information_schema.tables VALUES ('x')",
                 as_written=as_written,
             )
-        assert exc_info.value.category == "query_failed"
+        # Inside the row-cap wrapper this is a syntax error, the caller's own.
+        assert exc_info.value.category == (
+            "invalid_query" if as_written else "query_failed"
+        )
 
     @pytest.mark.parametrize("as_written", [False, True])
     async def test_read_only_blocks_create_table(
@@ -494,7 +497,9 @@ class TestReadOnlyTransaction:
             await execute_safe(
                 session, "CREATE TABLE public.evil (id int)", as_written=as_written
             )
-        assert exc_info.value.category == "query_failed"
+        assert exc_info.value.category == (
+            "invalid_query" if as_written else "query_failed"
+        )
 
     @pytest.mark.parametrize("as_written", [False, True])
     async def test_query_runs_in_a_read_only_transaction(

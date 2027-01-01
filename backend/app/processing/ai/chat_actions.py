@@ -98,8 +98,8 @@ def _geom_4326_missing_note(err: SandboxError) -> dict | None:
     The SQL prompt always names the geometry column ``geom_4326``, often
     qualified (``a.geom_4326``). A legacy dataset ingested before that
     convention fails with ``column ["<alias>".]geom_4326 does not exist``; the
-    Postgres text lives on ``__cause__``, not ``SandboxError.category``
-    (generic ``query_failed``). Compares the missing column's final segment so
+    Postgres text lives on ``__cause__``; the ``SandboxError`` itself only says
+    that the query was wrong. Compares the missing column's final segment so
     aliased/quoted forms match while a *different* missing column (whose SQL
     echo merely mentions geom_4326) does not; returns None for any other error
     so it propagates unmasked.

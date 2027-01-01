@@ -597,6 +597,55 @@ same addresses in `GEOLENS_INSTANCE`. The CLI now reads `config.toml` and a
 `refresh --auth-file` as UTF-8, so save a file in another encoding, such as
 Windows ANSI, again as UTF-8. Check scripts and saved logins.
 
+`POST /api/query/` and the MCP `query` tool refuse some SQL they used to run, with
+a 422 that says why. Check saved queries and scripts for these:
+
+- A cast to anything but the common types of PostgreSQL, PostGIS and pgvector, such
+  as an enum or `"char"`, and any other type name before a text (`regtype '...'`).
+  Compare the column as text: `status::text = 'open'`. Write an array type as `text[]`,
+  not `_text`.
+- A named argument written with `:=`, such as `make_interval(days := 5)`. Write
+  `make_interval(days => 5)`.
+- An operator written as `OPERATOR(...)`, such as `a OPERATOR(pg_catalog.+) b`. Write
+  `a + b`.
+- A table written with the database name, such as `geolens.data.roads`. Write
+  `data.roads`.
+- `JSON_VALUE(...)`. Read the value with `->>`, such as `properties->>'name'`.
+- A function call in `FROM`. Call it in the `SELECT` list or in a subquery.
+- A field read from an expression, such as `(a_row).name`. Read the column from its
+  table or alias.
+- A column written with a schema other than `data`, or with the database name. Use
+  the table's alias.
+- A column written with an alias or a CTE called `data`, such as `data.name`. Give
+  the alias or CTE another name. If a dataset's own table is called `data`, give it
+  an alias and use that for its columns.
+- An alias, a CTE or a bare column whose name starts with `pg_` or is
+  `information_schema`, `geometry_columns`, `geography_columns`, `raster_columns`,
+  `raster_overviews` or `spatial_ref_sys`. Rename the alias or CTE, and write the
+  column with an alias of its table. The columns of a dataset table with such a name
+  need an alias too.
+- A column with the name of a function that takes a whole row, such as `to_json` or
+  `json_agg`, written with its table or alias. Write the column's name alone.
+- A function written with a schema other than `public` or `pg_catalog`.
+- A column alias list behind an unquoted CTE named like an SQL keyword, such as
+  `FROM first f(a)`. Write `FROM first AS f(a)`.
+- A keyword used as a name without quotes or `AS`, such as `t.true`,
+  `interval * value` or `SELECT a user`. Write `t."true"`, `"interval" * value` and
+  `SELECT a AS user`.
+
+Some rarer cases are refused too. A dataset answers 404 if it is a view over PostgreSQL's
+own catalogs, `information_schema` or PostGIS's `geometry_columns` and similar views, or a
+table with a row-level security policy that reads another table: copy the rows you need
+into a table and register that. The copy doesn't have the policy, so copy only rows that
+everyone who can open it may see. A type written with the schema of an extension outside
+`public` answers 422: write the type without its schema, or compare the column as text if
+the database doesn't find it that way. `JOIN ... USING` on a column whose name starts with
+`pg_` does as well: write the join with `ON` and the aliases of both tables.
+
+A mistake in the SQL itself, such as a misspelled column, now answers 422 as well, and
+so do a parameter such as `$1` and `FOR UPDATE` or `FOR SHARE`. A script that retries on
+500 or 503 no longer retries them.
+
 Pause scheduled publishes of version 2 manifests before upgrading. The first
 run can undo sharing changes made in GeoLens on datasets whose entries
 name `visibility` or `groups`. If GeoLens detects edits to the data since the

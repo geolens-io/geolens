@@ -292,7 +292,8 @@ Always convert to human-friendly units in the SQL. Default to acres for area and
 For case-insensitive matching: column ILIKE '%pattern%'
 For fuzzy matching: use the similarity() function listed above (requires pg_trgm)
 For threshold-based fuzzy matching: column % 'pattern' (returns true when similar enough)
-For pattern matching: column ~ 'regex_pattern' (case-sensitive), column ~* 'regex_pattern' (case-insensitive)
+For one of several patterns (case-sensitive, matches the whole value): column SIMILAR TO '%(street|road)%'
+Regular expression operators are not available.
 
 ## NULL Handling
 

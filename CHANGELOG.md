@@ -618,6 +618,27 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
   `http://localhost:8080/api` for an unset `PUBLIC_API_URL`; it now defaults to
   `PUBLIC_APP_URL` plus `/api`, and a `PUBLIC_BASE_URL` set on its own works
   again. See [Check the public API address](UPGRADING.md#check-the-public-api-address).
+- `POST /api/query/` and the MCP `query` tool answer 422 and say what is wrong
+  when PostgreSQL refuses the caller's SQL, such as a misspelled column or table
+  alias, or a function given the wrong types. They used to answer 500 "Query
+  failed". A dataset whose table is gone answers 404, like a table that doesn't
+  exist.
+- Ask AI no longer writes the regular expression operators `~` and `~*`, which
+  GeoLens refuses in a query. It uses `ILIKE` and `SIMILAR TO`.
+- SQL pasted from a document, with non-breaking spaces between its words, runs.
+  Comments are dropped before the query runs.
+- A cast in a caller's query can name the common types of PostgreSQL, PostGIS and
+  pgvector only, and the refusal names the type. Compare an enum column as text, such
+  as `status::text = 'open'`.
+- A caller's query can read a field from a table or its alias only, not from an
+  expression, and can't call a function in FROM. An alias or CTE called `data`
+  can't qualify a column. A name that starts with `pg_` can only be a column written
+  with an alias of its table. A column named like a refused function of a whole row,
+  such as `json_agg`, has to be written without its table or alias.
+- A caller's query has to write a named argument with `=>` instead of `:=`, an
+  operator without `OPERATOR(...)`, and a table without the database name. It
+  can't call `JSON_VALUE`. [Check your saved
+  queries](UPGRADING.md#upgrading-to-138).
 - A dataset title still being typed is no longer saved to another dataset after
   browser Back or Forward. The title editor, the header menus, the Unpublish,
   Delete, Re-upload and Create VRT dialogs and the AI chat now close when the
@@ -1527,6 +1548,19 @@ version 1 is stable. Version 2 remains a preview and may change in any release.
 
 ### Security
 
+- Someone with permission to run SQL queries could read tables they can't open,
+  and learn which tables and columns exist. This affects 1.2.0 to 1.37.0 and is
+  fixed: a query now reaches only the tables its caller can open.
+- In 1.31.0 to 1.37.0, a query could run functions that GeoLens refuses and use
+  them to drop the database role that limits what a query can read. Any signed-in
+  account allowed to use `POST /api/query/`, AI chat or the MCP `query` tool could
+  then read every table in the database, including user accounts and the stored
+  hashes of passwords and API keys. In a default Docker Compose installation
+  GeoLens connects as a PostgreSQL superuser, so the query could also read files
+  on the database server. The transaction was read-only, so it couldn't change
+  table data. An update of the SQL parser left part of a query unchecked. GeoLens
+  now refuses a query if any name, text, function call or subquery in it wasn't
+  checked.
 - A refused `PUT /api/settings/` value no longer appears in the 422 `detail`.
   The detail still starts with `Validation error for '<key>': `. After that it
   gives pydantic's message without the input, the validator's own sentence

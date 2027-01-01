@@ -188,10 +188,15 @@ async def validate_and_execute(
                 require_reader_role=require_reader_role,
                 max_result_bytes=max_result_bytes,
                 as_written=True,
+                approved_tables={name for _schema, name in validated.tables},
             )
 
     except SandboxError:
         raise
+
+    except RecursionError:
+        logger.info("sandbox.nested_too_deeply")
+        raise SandboxError("invalid_query", "Query is nested too deeply") from None
 
     except Exception as exc:  # broad: sandbox boundary, map to SandboxError
         logger.warning(
