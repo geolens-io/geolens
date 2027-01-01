@@ -9,6 +9,12 @@ and releases use semantic versioning.
 
 ### Fixed
 
+- The TypeScript SDK (`@geolens/sdk`) no longer depends on the deprecated
+  `@hey-api/client-fetch` package, which pulled the code generator and
+  TypeScript into every install. The SDK's exports, types and compiled code
+  are unchanged. If your project runs `tsc` or imports `@hey-api/client-fetch`
+  and relied on the SDK to install them, add them to your own `package.json`.
+
 - Importing or migrating an ArcGIS web map now keeps the opacity set on each layer. It used to be multiplied by the service's transparency, so some layers came out too faint.
 
 ## [1.38.0] - 2027-01-01
