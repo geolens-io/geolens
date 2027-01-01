@@ -82,11 +82,14 @@ async def hold_to_anonymous_read_deadline(db: AsyncSession) -> None:
 
 
 async def lift_read_deadline(db: AsyncSession) -> None:
-    """Give the rest of *db*'s open snapshot transaction the API-wide deadline.
+    """Give the rest of *db*'s open snapshot transaction the API-wide deadline,
+    or with none the connection's own, which the database role can set.
     Only for work an owner or admin asked for, after the access check."""
     timeout_ms = statement_timeout_ms()
     if current_deadline_ms(snapshot=True) != timeout_ms:
-        await db.execute(text(f"SET LOCAL statement_timeout = {timeout_ms}"))
+        await db.execute(
+            text(f"SET LOCAL statement_timeout = {timeout_ms or 'DEFAULT'}")
+        )
 
 
 def is_timed_out_read(exc: DBAPIError) -> bool:

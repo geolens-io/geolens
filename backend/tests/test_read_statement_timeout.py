@@ -170,6 +170,32 @@ async def test_the_read_limit_works_behind_an_external_pooler(
         await engine.dispose()
 
 
+async def test_a_lifted_read_without_an_api_limit_keeps_the_roles_own(
+    test_db_session, monkeypatch
+):
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.core.statement_timeout import lift_read_deadline
+
+    _set_limits(monkeypatch, statement=0, read=1)
+    # A connection setting stands in for ALTER ROLE ... SET: both are what
+    # DEFAULT goes back to.
+    engine = create_async_engine(
+        settings.test_database_url,
+        connect_args={"server_settings": {"statement_timeout": "7000"}},
+    )
+    install_api_statement_timeout(engine)
+    try:
+        async with request_session(
+            async_sessionmaker(engine), _request("GET")
+        ) as session:
+            assert await session.scalar(_DEADLINE) == 1_000
+            await lift_read_deadline(session)
+            assert await session.scalar(_DEADLINE) == 7_000
+    finally:
+        await engine.dispose()
+
+
 async def test_a_second_transaction_after_a_release_is_limited_again(
     one_second_reads,
 ):
