@@ -57,7 +57,7 @@ async def _create_typed_dataset(session, *, created_by: uuid.UUID) -> Dataset:
     rows = [
         ("Art Deco", 1931, 100.0, 0.5, 19.99, True, "1931-05-01", 40.70),
         ("Art Deco", 1931, 100.0, 0.5, 19.99, True, "1931-05-01", 40.71),
-        ("Brutalist", 1968, 42.5, 0.25, 20.00, False, "1968-02-02", 40.72),
+        ("Brutalist", 1968, 42.5, 0.1, 20.00, False, "1968-02-02", 40.72),
     ]
     for era, year, height, ratio, price, landmark, surveyed, lat in rows:
         await session.execute(
@@ -139,6 +139,9 @@ def _items_url(dataset: Dataset) -> str:
         ("construction_year", "1931", 2),
         ("height_roof", "100", 2),
         ("ratio", "0.5", 2),
+        # 0.1 has no exact float4 form: the bind must compare as real, not
+        # float8, or the stored value never matches.
+        ("ratio", "0.1", 1),
         ("price", "19.99", 2),
         ("landmark", "true", 2),
         ("surveyed", "1968-02-02", 1),
@@ -192,6 +195,20 @@ async def test_native_features_property_filter_matches_an_integer(
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["numberMatched"] == 2
+
+
+async def test_native_features_property_filter_matches_a_real_value(
+    client: AsyncClient, typed_dataset: Dataset, admin_auth_header
+):
+    """A real value with no exact binary form still matches on the native path."""
+    resp = await client.get(
+        f"/datasets/{typed_dataset.id}/features/",
+        params={"ratio": "0.1"},
+        headers=admin_auth_header,
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["numberMatched"] == 1
 
 
 async def test_native_features_property_filter_rejects_an_unparseable_value(
