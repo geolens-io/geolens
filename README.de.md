@@ -324,10 +324,11 @@ erscheinen.
 
 ## Datenschutz und Zugriff
 
-- GeoLens sendet keine Nutzungsdaten zur Telemetrie. Der Browser kann die Standardbasiskarte von
-  OpenFreeMap, externe Bilder in Popups und Inhalte für die interaktive API-Dokumentation
-  abrufen. Prüfen Sie für isolierte Netze die [Browseranfragen, externen Datenquellen und
-  Integrationen](EGRESS.md).
+- GeoLens sendet keine Nutzungsdaten zur Telemetrie. Eine Standardinstallation mit
+  `docker compose up` stellt serverseitig keine ausgehenden Verbindungen her. Der Browser
+  kann die Standardbasiskarte von OpenFreeMap, externe Bilder in Popups und Inhalte für die
+  interaktive API-Dokumentation abrufen. Prüfen Sie für isolierte Netze die
+  [Browseranfragen, externen Datenquellen und Integrationen](EGRESS.md).
 - Sie können Vektortabellen direkt in PostGIS lesen und gespeicherte Cloud Optimized GeoTIFFs in
   anderen GIS-Programmen öffnen. Bei einem Systemwechsel müssen Sie die URLs in den Clients
   anpassen und die Zugriffsregeln neu einrichten. Siehe

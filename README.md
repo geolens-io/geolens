@@ -291,9 +291,10 @@ Use the prompts in the guide. If you pass credentials with the seeder’s
 
 ## Privacy and access
 
-- GeoLens sends no product usage telemetry. Browsers can fetch the default basemap from
-  OpenFreeMap, popup images from remote hosts and assets for the interactive API docs. For
-  isolated networks, [review browser requests, remote sources and integrations](EGRESS.md).
+- GeoLens sends no product usage telemetry. A stock `docker compose up` install makes no
+  server-side outbound calls. Browsers can fetch the default basemap from OpenFreeMap,
+  popup images from remote hosts and assets for the interactive API docs. For isolated
+  networks, [review browser requests, remote sources and integrations](EGRESS.md).
 - You can read vector tables directly in PostGIS and open stored Cloud Optimized GeoTIFFs in
   other GIS tools. If you move to another system, update client URLs and recreate access rules.
   See [what you can export](https://docs.getgeolens.com/guides/user/portability/).

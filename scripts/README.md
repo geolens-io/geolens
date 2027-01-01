@@ -38,7 +38,9 @@ configurations by map name, even if you edited them. It can make private stories
 The New York story needs the orbit, Manhattan, City in Shade and earthquake
 dashboard maps, the building, subway station and canopy change datasets, and
 the hurricane story. The seeder checks for these after updating the other
-stories and dashboards. If any are missing, it skips the New York story.
+stories and dashboards. If any are missing, it skips the New York story. A
+full seed builds City in Shade only with `--showcase-121`, so a default seed
+skips the New York story.
 
 For an existing showcase, save the editable state first with
 [`showcase-121-state.py`](showcase-121-state.py) using `snapshot PATH` and

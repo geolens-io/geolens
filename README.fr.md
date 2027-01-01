@@ -326,10 +326,12 @@ ou dans la liste des processus.
 
 ## Confidentialité et accès
 
-- GeoLens n’envoie aucune télémétrie d’utilisation. Le navigateur peut télécharger le fond de
-  carte par défaut depuis OpenFreeMap, des images distantes dans les fenêtres contextuelles et
-  des ressources pour la documentation interactive de l’API. Pour un réseau isolé, [vérifiez les
-  requêtes du navigateur, les sources distantes et les intégrations](EGRESS.md).
+- GeoLens n’envoie aucune télémétrie d’utilisation. Une installation standard avec
+  `docker compose up` n’effectue aucun appel sortant côté serveur. Le navigateur peut
+  télécharger le fond de carte par défaut depuis OpenFreeMap, des images distantes dans les
+  fenêtres contextuelles et des ressources pour la documentation interactive de l’API. Pour
+  un réseau isolé, [vérifiez les requêtes du navigateur, les sources distantes et les
+  intégrations](EGRESS.md).
 - Vous pouvez lire les tables vectorielles dans PostGIS et ouvrir les fichiers Cloud Optimized
   GeoTIFF dans d’autres outils SIG. Si vous changez de système, mettez à jour les URL des
   clients et recréez les règles d’accès. Consultez les [possibilités

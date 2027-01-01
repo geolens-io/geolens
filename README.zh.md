@@ -233,7 +233,7 @@ geolens publish examples/manifests/first-catalog/city-parks.geojson --name "City
 
 ## 隐私与访问
 
-- GeoLens 不发送产品使用情况遥测数据。浏览器可能从 OpenFreeMap 下载默认底图，也可能加载弹窗中的外部图片和交互式 API 文档所需的外部资源。在隔离网络中部署时，请[检查浏览器请求、远程数据源和集成服务](EGRESS.md)。
+- GeoLens 不发送产品使用情况遥测数据。默认的 `docker compose up` 安装不会从服务器端发起任何出站调用。浏览器可能从 OpenFreeMap 下载默认底图，也可能加载弹窗中的外部图片和交互式 API 文档所需的外部资源。在隔离网络中部署时，请[检查浏览器请求、远程数据源和集成服务](EGRESS.md)。
 - 您可以直接在 PostGIS 中读取矢量表，也可以用其他 GIS 工具打开已存储的云优化 GeoTIFF 文件。迁移到其他系统时，需更新客户端中的 URL 并重新配置访问规则。详见[可导出的内容](https://docs.getgeolens.com/guides/user/portability/)。
 - 登录使用本地账号或 OAuth 2.0/OIDC（Google、Microsoft、GitHub 或通用提供方），并提供角色、用户组、逐数据集权限、按用户的 API 密钥和审计日志。自助注册默认关闭。
 - 在此仓库中发布的功能会一直免费。[EDITIONS.md](EDITIONS.md) 介绍了可选的付费支持和附加组件。

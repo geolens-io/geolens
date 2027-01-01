@@ -322,10 +322,11 @@ en la lista de procesos.
 
 ## Privacidad y acceso
 
-- GeoLens no envía telemetría de uso. El navegador puede descargar el mapa base predeterminado
-  de OpenFreeMap, imágenes externas en ventanas emergentes y recursos para la documentación
-  interactiva de la API. En redes aisladas, [revisa las solicitudes del navegador, las fuentes
-  remotas y las integraciones](EGRESS.md).
+- GeoLens no envía telemetría de uso. Una instalación estándar con `docker compose up` no
+  hace ninguna llamada saliente desde el servidor. El navegador puede descargar el mapa base
+  predeterminado de OpenFreeMap, imágenes externas en ventanas emergentes y recursos para la
+  documentación interactiva de la API. En redes aisladas, [revisa las solicitudes del
+  navegador, las fuentes remotas y las integraciones](EGRESS.md).
 - Puedes consultar las tablas vectoriales en PostGIS y abrir los archivos Cloud Optimized
   GeoTIFF con otras herramientas SIG. Si cambias de sistema, actualiza las URL de los clientes y
   vuelve a configurar los permisos. Consulta [qué puedes
