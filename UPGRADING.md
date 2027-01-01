@@ -606,13 +606,15 @@ startup option they send, those formats aren't covered.
 
 #### Stop the 1.38 workers before migration 0122
 
-1.39 runs migration 0122, which changes the job queue tables. In a rolling
-upgrade from 1.38, let running imports finish or stop the 1.38 workers before it
-runs. A 1.38 worker that fetches a job at the wrong moment can exit, and it
-can't start again on the newer schema. An import still running on a worker that
-exits or is stopped is lost if it outlasts the shutdown timeout. Replace the
-1.38 workers promptly afterwards. If 0122 stops on its lock timeout, run the
-same version again.
+Releases after 1.38.0 run migration 0122, which changes the job queue tables. In
+a rolling upgrade, stop the 1.38 workers once their jobs have finished, before
+0122 runs. Waiting for the jobs alone isn't enough, because a running worker
+keeps fetching new ones. A 1.38 worker that fetches a job at the wrong moment
+can exit, and it can't start again on the newer schema. An import still running
+on a worker that exits or is stopped is lost if it outlasts the shutdown
+timeout. Start the new workers promptly afterwards. If 0122 stops on its lock
+timeout, run the same version again. `scripts/upgrade.sh` already stops the
+worker before it migrates.
 
 ### Upgrading to 1.38.1
 
