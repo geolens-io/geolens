@@ -19,6 +19,7 @@ afterAll(() => {
 
 describe('getAttributeInputType', () => {
   it('maps postgres types to input kinds', () => {
+    expect(getAttributeInputType('smallint')).toBe('number-int');
     expect(getAttributeInputType('integer')).toBe('number-int');
     expect(getAttributeInputType('bigint')).toBe('number-int');
     expect(getAttributeInputType('double precision')).toBe('number-float');
@@ -44,6 +45,12 @@ describe('coerceAttributeValue', () => {
     expect(coerceAttributeValue(' -7 ', 'bigint')).toEqual({ ok: true, value: -7 });
     expect(coerceAttributeValue('1.5', 'integer')).toEqual({ ok: false });
     expect(coerceAttributeValue('abc', 'integer')).toEqual({ ok: false });
+  });
+
+  it('sends smallint values as numbers, not strings', () => {
+    expect(coerceAttributeValue('5', 'smallint')).toEqual({ ok: true, value: 5 });
+    expect(coerceAttributeValue(' -32768 ', 'smallint')).toEqual({ ok: true, value: -32768 });
+    expect(coerceAttributeValue('1.5', 'smallint')).toEqual({ ok: false });
   });
 
   it('rejects integers beyond Number precision instead of rounding them', () => {

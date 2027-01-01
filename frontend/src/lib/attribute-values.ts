@@ -12,7 +12,7 @@ type AttributeInputType =
 
 export function getAttributeInputType(colType: string, value?: unknown): AttributeInputType {
   const t = colType.toLowerCase();
-  if (t === 'integer' || t === 'bigint') return 'number-int';
+  if (t === 'smallint' || t === 'integer' || t === 'bigint') return 'number-int';
   if (['double precision', 'real', 'numeric'].includes(t)) return 'number-float';
   if (t === 'boolean') return 'checkbox';
   if (t === 'date') return 'date';
