@@ -15,7 +15,7 @@
   <a href="https://demo.getgeolens.com"><b>Live-Demo</b></a> ·
   <a href="#schnellstart">Schnellstart</a> ·
   <a href="https://docs.getgeolens.com">Dokumentation</a> ·
-  <a href="#daten-von-überall-nutzen">QGIS oder Code anbinden</a> ·
+  <a href="#daten-von-überall-nutzen">GIS-Anwendungen und Code</a> ·
   <a href="https://github.com/geolens-io/geolens/discussions">Discussions</a>
 </p>
 
@@ -219,6 +219,19 @@ Katalogsuche, private Datensätze und Änderungen, die zu GeoLens zurücksynchro
   <br>
   <sub>QGIS liest die Demo über OGC API Features, ohne Plugin.</sub>
 </p>
+
+Suchen Sie in [GeoLibre](https://docs.getgeolens.com/guides/api/geolibre/) ohne Anmeldung in der öffentlichen Demo nach `volcanic eruptions`.
+Auf Ihrem eigenen GeoLens-Server können Sie ein GeoLibre-Projekt als Karte veröffentlichen.
+In [RustGIS](https://rustgis.app/user-guide/sharing/#publishing-to-geolens) veröffentlichen Sie einen einzelnen Vektorlayer über **To GeoLens** und ganze
+Karten über den Bereich Script, die Kommandozeile oder Python.
+
+Um die [Veröffentlichung mit Manifest v2](https://docs.getgeolens.com/guides/api/publishing-from-desktop-gis/) (Vorschau) auszuprobieren, öffnen Sie
+[City Parks](examples/manifests/first-catalog/city-parks.geojson) in einer der beiden Anwendungen. Verwenden Sie einen API-Schlüssel,
+der das Hochladen auf Ihren eigenen Server erlaubt. Prüfen Sie die Warnungen zu Stilen
+und Hintergrundkarten und veröffentlichen Sie den Layer privat. Speichern Sie das Projekt
+in RustGIS nach **Analyze** und vor **Publish**, in GeoLibre nach der Veröffentlichung.
+Ändern Sie bei einem Park den Wert von `category` und veröffentlichen Sie den Layer erneut
+aus demselben Projekt. Die URL des Datensatzes bleibt gleich.
 
 | Standard | Wo | Nutzbar mit |
 |---|---|---|

@@ -15,7 +15,7 @@
   <a href="https://demo.getgeolens.com"><b>Live demo</b></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="https://docs.getgeolens.com">Documentation</a> ·
-  <a href="#use-the-data-from-anywhere">Connect QGIS or code</a> ·
+  <a href="#use-the-data-from-anywhere">GIS apps and code</a> ·
   <a href="https://github.com/geolens-io/geolens/discussions">Discussions</a>
 </p>
 
@@ -195,6 +195,16 @@ private datasets and edits that sync back to GeoLens.
   <br>
   <sub>QGIS reading the demo over OGC API Features, without a plugin.</sub>
 </p>
+
+In [GeoLibre](https://docs.getgeolens.com/guides/api/geolibre/), search the public demo for `volcanic eruptions` without signing in.
+On your own GeoLens server, publish a GeoLibre project as a map. [RustGIS](https://rustgis.app/user-guide/sharing/#publishing-to-geolens) publishes
+a feature layer from the **To GeoLens** pane and whole maps from the Script pane, CLI or Python.
+
+To try [publishing with manifest v2](https://docs.getgeolens.com/guides/api/publishing-from-desktop-gis/) (preview), open
+[City Parks](examples/manifests/first-catalog/city-parks.geojson) in either app and use an API key that allows uploads to your own server.
+Review any style or basemap warnings and publish privately. In RustGIS, save the project
+after **Analyze** and before **Publish**. In GeoLibre, save it after publishing. Change a
+park’s `category` and publish again from the same project. The dataset keeps its URL.
 
 | Standard | Where | Use it with |
 |---|---|---|

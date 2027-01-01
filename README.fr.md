@@ -15,7 +15,7 @@
   <a href="https://demo.getgeolens.com"><b>Démonstration en ligne</b></a> ·
   <a href="#démarrage-rapide">Démarrage rapide</a> ·
   <a href="https://docs.getgeolens.com">Documentation</a> ·
-  <a href="#utiliser-les-données-partout">Connecter QGIS ou du code</a> ·
+  <a href="#utiliser-les-données-partout">Applications SIG et code</a> ·
   <a href="https://github.com/geolens-io/geolens/discussions">Discussions</a>
 </p>
 
@@ -222,6 +222,19 @@ vers GeoLens.
   <br>
   <sub>QGIS lit la démonstration via OGC API Features, sans extension.</sub>
 </p>
+
+Dans [GeoLibre](https://docs.getgeolens.com/guides/api/geolibre/), cherchez `volcanic eruptions` dans la démo publique sans vous connecter.
+Sur votre propre serveur GeoLens, vous pouvez publier un projet GeoLibre sous forme de carte.
+Avec [RustGIS](https://rustgis.app/user-guide/sharing/#publishing-to-geolens), publiez une couche d’entités depuis le panneau **To GeoLens** ou une carte
+entière depuis le panneau Script, la ligne de commande ou Python.
+
+Pour essayer la [publication avec la version 2 du manifeste](https://docs.getgeolens.com/guides/api/publishing-from-desktop-gis/) (en préversion), ouvrez
+[City Parks](examples/manifests/first-catalog/city-parks.geojson) dans l’une des deux applications. Utilisez une clé API qui permet
+d’envoyer des données sur votre propre serveur. Vérifiez les avertissements concernant
+les styles ou les fonds de carte et publiez la couche en mode privé. Dans RustGIS,
+enregistrez le projet après **Analyze** et avant **Publish**. Dans GeoLibre, enregistrez-le
+après la publication. Modifiez la valeur de `category` pour un parc et publiez à nouveau
+depuis le même projet. Le jeu de données conserve son URL.
 
 | Standard | Emplacement | À utiliser avec |
 |---|---|---|

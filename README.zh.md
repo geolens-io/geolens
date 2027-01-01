@@ -15,7 +15,7 @@
   <a href="https://demo.getgeolens.com"><b>在线演示</b></a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="https://docs.getgeolens.com">文档</a> ·
-  <a href="#在任何地方使用数据">连接 QGIS 或代码</a> ·
+  <a href="#在任何地方使用数据">GIS 应用和代码</a> ·
   <a href="https://github.com/geolens-io/geolens/discussions">讨论区</a>
 </p>
 
@@ -178,6 +178,10 @@ QGIS 可以把同一个 API 添加为 OGC API Features 连接，做法见 [QGIS 
   <br>
   <sub>QGIS 通过 OGC API Features 读取演示，无需插件。</sub>
 </p>
+
+在 [GeoLibre](https://docs.getgeolens.com/guides/api/geolibre/) 中，无需登录即可在公开演示站点搜索 `volcanic eruptions`。在自己的 GeoLens 服务器上，可以将 GeoLibre 项目发布为地图。[RustGIS](https://rustgis.app/user-guide/sharing/#publishing-to-geolens) 的 **To GeoLens** 面板可以发布单个要素图层。要发布整张地图，请使用 Script 面板、命令行或 Python。
+
+要试用[发布清单 v2](https://docs.getgeolens.com/guides/api/publishing-from-desktop-gis/)（预览版），请在任一应用中打开 [City Parks](examples/manifests/first-catalog/city-parks.geojson)，并使用有权向自己的服务器上传数据的 API 密钥。查看有关样式或底图的警告，以私有方式发布图层。在 RustGIS 中，请在 **Analyze** 之后、**Publish** 之前保存项目。在 GeoLibre 中，请在发布后保存项目。修改一个公园的 `category` 值，然后从同一项目再次发布。数据集的网址保持不变。
 
 | 标准 | 位置 | 适用于 |
 |---|---|---|
