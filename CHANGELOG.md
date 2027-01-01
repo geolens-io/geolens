@@ -383,8 +383,9 @@ restart and what to do when an upgrade fails partway.
   `unconfirmed`. `workspace export` and `arcgis migrate` don't set it when they
   can't read the status of work they are following. A rerun of `arcgis migrate`
   uses its saved state. `workspace export` resumes a saved export only while
-  it's queued, running or ready. If it failed, expired or is gone, a retry
-  with `--yes` can start a new snapshot without asking.
+  it's queued, running or ready. In any other state, or when a file of a
+  ready export was gone during the download, a retry with `--yes` can start
+  a new snapshot without asking.
 - `POST /api/ingest/manifest/apply` identifies a spare upload by
   `unused_upload_id` when a dataset is unchanged or only its sharing changes.
   The CLI uses `POST /api/jobs/{job_id}/cancel-upload` to cancel it only

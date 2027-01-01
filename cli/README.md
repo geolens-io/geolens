@@ -36,10 +36,10 @@ After a sharing change or an unchanged import, the CLI asks the server to cancel
 Exit code 4 means the CLI got no usable reply over the network. Code 5 means a server error, an unreadable reply to a request that may have started work, or, except in `arcgis migrate`, a status read of accepted work that got a server error or an unreadable reply. Code 4 covers both a refused connection, where nothing was sent, and a lost reply, where the server may be working. A script should not retry on 4 or 5 alone. Run the command with `--json` and check `status` in the output first:
 
 - `"status": "unreadable"`: the work may have started or be running. Check it in GeoLens before running the command again. The output has the IDs the CLI knows.
-- Exit 5 without that status means the server failed before work started, or `workspace export` couldn't read the status of an export it was following.
+- Exit 5 without that status means the server failed before work started, or `workspace export` got a server error while following or downloading an export.
 - For exit 4 without that status, you can retry the command. An interrupted `arcgis migrate` uses its saved state.
 
-For `workspace export`, keep the partial download and rerun the same command. The CLI follows the saved export if it's queued, running or ready. If it failed, expired or is gone, the CLI can start a new snapshot. With `--yes`, it starts without asking. Check the export in GeoLens before retrying if you need the original snapshot.
+For `workspace export`, keep the partial download and rerun the same command. The CLI follows the saved export if it's queued, running or ready. In any other state, such as failed, cancelled, refused, expired or gone, the CLI can start a new snapshot. It also starts a new one when a file of a ready export was gone during the download, even if GeoLens still shows that export as ready. With `--yes`, it starts without asking. Check the export in GeoLens before retrying if you need the original snapshot.
 
 This applies to `publish`, `replace`, `refresh`, `analysis materialize`, `workspace export`, `arcgis migrate` and `apply`. `admin users import` has no `status`. If it stops while creating a user, `unconfirmed` names the user who may exist. If the server refuses a create, the user is under `conflicts` after a 409 and under `failed` after any other error. The `error` text says the user may exist only after a server error (5xx).
 
