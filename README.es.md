@@ -48,9 +48,9 @@
 GeoLens está pensado para equipos cuyos datos espaciales están repartidos entre recursos
 compartidos de archivos, bases de datos, servicios web y catálogos STAC. Reúne esos datos en un
 único catálogo con búsqueda y registra el origen de cada conjunto de datos. Los equipos crean
-mapas, historias y paneles en el navegador y los comparten con grupos o con el público, y QGIS,
-los scripts y los agentes de IA leen los mismos datos mediante OGC API y STAC. Se ejecuta en tus
-propios servidores con Docker Compose, no envía telemetría y tiene licencia Apache 2.0.
+mapas, historias y paneles en el navegador y los comparten con grupos o con el público. QGIS,
+los scripts y los agentes de IA pueden consultar datos vectoriales mediante OGC API Features.
+GeoLens se ejecuta en tus propios servidores con Docker Compose y tiene licencia Apache 2.0.
 
 La [demostración](https://demo.getgeolens.com) no requiere instalación ni cuenta; inicia sesión
 con Google, GitHub o Microsoft para usar el constructor de mapas. Los datos de la demostración
@@ -65,10 +65,11 @@ Para instalar GeoLens, reserva 8 GB de memoria para Docker. Antes de pasar a pro
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
 cd geolens
-grep '^GEOLENS_ADMIN_PASSWORD=' .env                  # the generated admin password
+grep -E '^GEOLENS_ADMIN_(USERNAME|PASSWORD)=' .env    # first sign-in only
 ```
 
-Abre http://localhost:8080 e inicia sesión como `admin` con esa contraseña.
+Abre http://localhost:8080 e inicia sesión con el nombre de usuario que elegiste (`admin` por
+defecto). Cambia la contraseña generada cuando se te pida.
 [Instalación](#instalación) explica cómo verificar el script, compilar desde el código fuente y
 ejecutar en producción.
 
@@ -195,9 +196,9 @@ origen antes de que lleguen a tus mapas. Si un servicio desaparece, la copia imp
 
 ## Usa los datos desde cualquier lugar
 
-Los conjuntos de datos vectoriales son colecciones OGC API Features, el catálogo es OGC API
-Records y STAC, y cada capa tiene una URL de teselas. Puedes probarlo con la demostración sin
-cuenta (el segundo comando necesita `jq`):
+Busca en el catálogo con OGC API Records y consulta datos vectoriales con OGC API Features. STAC
+muestra los rásteres y mosaicos publicados. Puedes probar estos comandos en la demostración sin
+cuenta. El segundo requiere `jq`.
 
 ```sh
 # Search the catalog (OGC API Records)
@@ -238,8 +239,8 @@ parque y vuelve a publicar desde el mismo proyecto. El conjunto de datos conserv
 | OGC API Records | `/api/collections/datasets/items` | Búsqueda en el catálogo desde otros portales y herramientas |
 | STAC API 1.0 | `/api/stac/` | Clientes STAC como pystac-client y STAC Browser |
 | DCAT 3, DCAT-US 3.0 y GeoDCAT-AP como JSON-LD | `/api/datasets/dcat/`, `/api/datasets/dcat-us/3.0/`, `/api/datasets/geodcat-ap/` | Recolección en portales de datos abiertos nacionales y de la UE |
-| Teselas vectoriales y teselas ráster COG | una URL de teselas en cada capa | MapLibre, OpenLayers, Leaflet |
-| 3D Tiles y COPC | la página de cada conjunto de datos 3D | CesiumJS, QGIS, Potree |
+| Teselas vectoriales y teselas ráster COG | `rel="tiles"` · `/api/collections/{id}` | MapLibre, OpenLayers, Leaflet |
+| [3D Tiles y COPC](https://docs.getgeolens.com/guides/user/3d-datasets/) | la página de cada conjunto de datos 3D | CesiumJS, QGIS, Potree |
 
 Los datos se exportan como GeoJSON, Shapefile, GeoPackage, CSV, FlatGeobuf, GeoParquet, PMTiles o
 Cloud-Optimized GeoTIFF.
@@ -309,21 +310,27 @@ geolens publish examples/manifests/first-catalog/city-parks.geojson --name "City
 describe las fuentes en un manifiesto `geolens.yaml` y ejecuta `geolens apply`;
 [`examples/manifests/`](examples/manifests/) tiene plantillas.
 
-Para cargar los mapas y conjuntos de datos de la demostración, exporta `GEOLENS_ADMIN_PASSWORD`
-desde `.env` y ejecuta `python scripts/seed-showcase.py --username admin`. El script necesita
-Python 3.10+ y `httpx`, y descarga datos públicos de una docena de fuentes;
-[scripts/README.md](scripts/README.md) indica los tamaños y las opciones.
+Para cargar los mapas y datos de la demostración, [ejecuta el script de
+carga](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder) con tu nombre de
+usuario y contraseña actuales de administrador. La contraseña de `.env` sirve para la
+configuración inicial. El script descarga datos públicos de varios sitios. Consulta los [tamaños
+y opciones de descarga](scripts/README.md).
+
+Introduce tus credenciales cuando te las pida el script de la guía. Si usas las opciones
+`--username/--password`, la contraseña puede quedar en el historial de comandos o aparecer
+en la lista de procesos.
 
 ## Privacidad y acceso
 
-- GeoLens no envía telemetría. Salvo las teselas del mapa base predeterminado y los servicios
-  remotos o las fuentes STAC que registran tus usuarios, solo realiza conexiones salientes para
-  las funciones que un administrador activa. [EGRESS.md](EGRESS.md) las lista y explica cómo
-  operar en un entorno aislado de la red.
-- Tus datos siguen siendo legibles sin GeoLens. Los conjuntos de datos vectoriales son tablas
-  PostGIS normales en un esquema `data`, los ráster son Cloud-Optimized GeoTIFF en tu propio
-  almacenamiento (disco local, S3/MinIO o Azure Blob), y el catálogo se exporta mediante OGC API,
-  STAC y DCAT.
+- GeoLens no envía telemetría de uso. Una instalación estándar con `docker compose up` no
+  hace ninguna llamada saliente desde el servidor. El navegador puede descargar el mapa base
+  predeterminado de OpenFreeMap, imágenes externas en ventanas emergentes y recursos para la
+  documentación interactiva de la API. En redes aisladas, [revisa las solicitudes del
+  navegador, las fuentes remotas y las integraciones](EGRESS.md).
+- Puedes consultar las tablas vectoriales en PostGIS y abrir los archivos Cloud Optimized
+  GeoTIFF con otras herramientas SIG. Si cambias de sistema, actualiza las URL de los clientes y
+  vuelve a configurar los permisos. Consulta [qué puedes
+  exportar](https://docs.getgeolens.com/guides/user/portability/).
 - El inicio de sesión usa cuentas locales u OAuth 2.0/OIDC (Google, Microsoft, GitHub o un
   proveedor genérico), con roles, grupos, permisos por conjunto de datos, claves de API por usuario y un
   registro de auditoría. El autorregistro está desactivado por defecto.

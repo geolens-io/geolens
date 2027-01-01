@@ -6,87 +6,63 @@ Utility scripts for GeoLens administration and data seeding.
 
 ### `seed-showcase.py`
 
-Builds the seven showcase hero maps from public, openly licensed data against a
-running stack — Restless Earth (quakes + volcanic eruptions + plate boundaries
-over ETOPO global relief), Manhattan (3D skyline by construction era + the MTA
-subway), The Matterhorn (3D lidar terrain), Hurricane Alley (major Atlantic
-storms since 1950 from HURDAT2), Everything That Fell From the Sky (clustered
-meteorite falls), New York From Orbit (Sentinel-2 COGs by reference), and
-Hurricane Exposure (the Category 3+ storm legs buffered, intersected with the
-Atlantic basin regions and dissolved per region, all through the analysis API,
-so each derived dataset carries a real provenance chain) — plus catalog-only
-AI-demo datasets, the "Restless Planet" / "Human World" collections, and a
-private embed-token demo. The three global maps (Restless Earth, Everything
-That Fell From the Sky, Hurricane Alley) are put on the globe projection; the
-regional maps stay Mercator. The authoritative map list, data sources, and the
-API gotchas each builder encodes live in the script's module docstring.
+The [showcase seeder](seed-showcase.py) loads public data into a running
+GeoLens instance and publishes demo maps, stories and dashboards. It also
+creates themed collections and a private embed demo. Use a test instance.
 
-```bash
-pip install httpx
+[Run the demo seeder](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder)
+with your current admin username and password. If the installer generated a
+password, sign in to the web app and change it first. The value in `.env`
+is for initial setup. The guide prompts for both values and passes them to
+the script as `GEOLENS_ADMIN_USERNAME` and `GEOLENS_ADMIN_PASSWORD` for that
+session. Check the target URL before you run the script.
 
-# Build the full showcase (terrain, Sentinel-2 and the ETOPO relief download
-# are all ON by default; use the --no-* flags to trim seed time)
-python scripts/seed-showcase.py \
-  --username "${GEOLENS_ADMIN_USERNAME:-admin}" \
-  --password "$GEOLENS_ADMIN_PASSWORD"
+For a smaller seed or a specific maintenance task, add the relevant option
+to the guide’s final Python command.
 
-# Upgrade an instance seeded with the first-generation showcase: delete the
-# retired maps/datasets first, then build the new set
-python scripts/seed-showcase.py \
-  --username "${GEOLENS_ADMIN_USERNAME:-admin}" \
-  --password "$GEOLENS_ADMIN_PASSWORD" \
-  --prune
+| Option | Effect |
+| --- | --- |
+| `--only hurricanes` | Build Hurricane Alley from Atlantic storm tracks. The metadata and styling passes still run on existing showcase content. |
+| `--no-terrain` | Skip the Matterhorn map and about 62 terrain downloads. |
+| `--no-oceans` | Skip the roughly 466 MB ETOPO relief download. |
+| `--no-sentinel2` | Skip New York From Orbit. Viewing its satellite imagery requires access to S3. |
+| `--refresh-quakes` | Refresh the earthquake dataset from the USGS 30-day feed and exit. The data is a snapshot. |
+| `--story-and-dashboard` | Create or update the earthquake and skyline dashboards and publish the hurricane and skyline stories. The seeder also publishes *New York, From Orbit to the Street Tree* if all its inputs are available, then exits. |
 
-# Build just one showcase item
-python scripts/seed-showcase.py \
-  --username "${GEOLENS_ADMIN_USERNAME:-admin}" \
-  --password "$GEOLENS_ADMIN_PASSWORD" \
-  --only hurricanes
+For `--story-and-dashboard`, seed the source maps and datasets first. The
+script can rename older showcase maps and overwrite attribute titles on the
+earthquake and building datasets. It can also replace value labels on the
+earthquake dataset. It replaces story drafts by title and dashboard
+configurations by map name, even if you edited them. It can make private stories and maps public.
 
-# Swap a fresh USGS 30-day feed into the earthquake dataset (in place), then exit.
-# Run every week or two so "last 30 days" stays honest on a long-lived instance.
-python scripts/seed-showcase.py \
-  --username "${GEOLENS_ADMIN_USERNAME:-admin}" \
-  --password "$GEOLENS_ADMIN_PASSWORD" \
-  --refresh-quakes
+The New York story needs the orbit, Manhattan, City in Shade and earthquake
+dashboard maps, the building, subway station and canopy change datasets, and
+the hurricane story. The seeder checks for these after updating the other
+stories and dashboards. If any are missing, it skips the New York story. A
+full seed builds City in Shade only with `--showcase-121`, so a default seed
+skips the New York story.
 
-# Add (or update in place) the hurricane story and the earthquake dashboard map
-# on an instance that already has the hurricane and earthquake maps and their
-# datasets, then exit. A full seed creates both too.
-python scripts/seed-showcase.py \
-  --username "${GEOLENS_ADMIN_USERNAME:-admin}" \
-  --password "$GEOLENS_ADMIN_PASSWORD" \
-  --story-and-dashboard
-```
+For an existing showcase, save the editable state first with
+[`showcase-121-state.py`](showcase-121-state.py) using `snapshot PATH` and
+the same admin account and base URL. Add `--expected-state PATH --no-thumbnails`
+to the seeder command. The seeder checks the snapshot before updating existing
+content. The snapshot excludes thumbnails. This update mode rejects force,
+prune, refresh and `--story-and-dashboard` options. In particular, `--prune`
+deletes retired maps and datasets immediately.
 
-Run `python scripts/seed-showcase.py --help` for the flags and their defaults.
+The seeder needs internet access to public sources such as USGS, NOAA,
+NYC Open Data and swisstopo. It retries connection errors and timeouts
+twice. If a source fails, the remaining builders continue. Use the reported
+`--only` option to retry the failed item. Hurricane Exposure runs three
+analysis jobs (buffer, intersect and dissolve) and requires the `upload`
+and `export` capabilities.
 
-On an install where `install.sh` generated the admin password, the admin account is
-refused (403 `password_change_required`) until it chooses a new password. Sign
-in to the web app once and change it, then pass the new password here; `.env`
-keeps the generated one, so update `GEOLENS_ADMIN_PASSWORD` there too if you
-read it from `.env`.
-
-Requires internet access to the upstream open-data sources (NYC Open Data, MTA
-via data.ny.gov, USDA ERS, USGS, NOAA NHC/NCEI, NASA, Natural Earth,
-OpenStreetMap, swisstopo, Element84 Earth Search). Maps are skipped if they
-already exist (`--force` recreates them); builders are isolated, so one
-unreachable upstream fails only its own map. Downloads retry connect errors
-and timeouts twice with backoff, and a builder that still fails prints its
-`--only` rerun command. At the end of a successful seed, if AI is enabled and an OpenAI-compatible
-embedding key (`OPENAI_API_KEY`) is configured, and Semantic Search was never
-set, the seed runs the embedding backfill and then turns Semantic Search on, so
-the natural-language examples return results; otherwise it prints why search
-stays off. It never reads or writes a key, and `--no-semantic` skips it. Two passes run after the builders
-and cover whatever showcase content is present, so an instance seeded by an
-older revision picks them up: catalog metadata (license + keywords) and the
-globe projection. Map thumbnails/OG images are a separate post-step (headless
-browser capture + `PUT /maps/{id}/thumbnail/`).
-
-`hurricane-exposure` is the one item that runs server-side analysis rather than
-uploads: it materializes three derived datasets (buffer → intersect →
-dissolve), each an async job, so it is slower than the other vector items and
-needs the `upload` and `export` capabilities on the seeding account.
+After a successful seed, the script can backfill embeddings and enable
+Semantic Search if AI is enabled, an OpenAI-compatible embedding key is
+configured and Semantic Search has never been set. Use `--no-semantic` to
+skip this step. Use `--no-thumbnails` to skip browser capture of map
+thumbnails. Run `.venv/bin/python scripts/seed-showcase.py --help` in the
+guide’s virtual environment for all options.
 
 ## Shell scripts
 

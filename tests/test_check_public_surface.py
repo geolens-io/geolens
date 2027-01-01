@@ -163,11 +163,15 @@ class PublicSurfaceGateTest(unittest.TestCase):
         readme = (ROOT / "scripts" / "README.md").read_text(encoding="utf-8")
         script = (ROOT / "scripts" / "seed-showcase.py").read_text(encoding="utf-8")
 
-        # Showcase v2 renamed the single-item example from `income` to
-        # `hurricanes`; the invariant is unchanged — every documented
-        # invocation must pass the password explicitly.
-        self.assertNotIn("python scripts/seed-showcase.py --only hurricanes", readme)
-        self.assertIn('--password "$GEOLENS_ADMIN_PASSWORD" \\\n  --only hurricanes', readme)
+        # The canonical login prompt supplies both values for the seeder process.
+        # An argument would expose the password in the process list.
+        showcase = readme.split("### `seed-showcase.py`", 1)[1].split("\n##", 1)[0]
+        self.assertIn("https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder", showcase)
+        self.assertIn("--only hurricanes", showcase)
+        self.assertNotIn("--password", showcase)
+        for name in ("GEOLENS_ADMIN_USERNAME", "GEOLENS_ADMIN_PASSWORD"):
+            self.assertIn(f"`{name}`", showcase)
+            self.assertIn(f'os.environ.get("{name}"', script)
         self.assertNotIn('os.environ.get("GEOLENS_ADMIN_PASSWORD", "admin")', script)
         self.assertIn("--password or GEOLENS_ADMIN_PASSWORD is required", script)
 

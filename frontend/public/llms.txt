@@ -1,10 +1,8 @@
 # GeoLens
 
-> GeoLens is a PostGIS-native geospatial data catalog. It exposes its holdings
-> through open standards (OGC API, STAC, DCAT) and a JSON search API, so agents
-> can discover datasets, read metadata, and query features directly. The links
-> below are live discovery endpoints on this instance — follow them to enumerate
-> the actual collections; they reflect only datasets the caller is allowed to see.
+> GeoLens is a geospatial data catalog built on PostGIS. Search the catalog
+> for datasets you can access. Each dataset's type determines how to read it.
+> The links below point to this instance.
 
 ## API
 
@@ -16,20 +14,26 @@
 ## Standards
 
 - [OGC API landing](/api/): OGC API — Common/Features/Records landing page and conformance.
-- [OGC API collections](/api/collections): Each dataset as an OGC API collection; the `datasets` collection is the Records catalog (CQL2 + sorting).
-- [STAC catalog](/api/stac/): SpatioTemporal Asset Catalog root, collections, and `/search`.
+- [OGC API collections](/api/collections): Search the `datasets` collection with OGC API Records (CQL2 and sorting). Vector datasets and tables expose feature items. Rasters and mosaics are coverage collections without feature items.
+- [STAC catalog](/api/stac/): Discover published rasters and mosaics through STAC collections and `/api/stac/search`.
 - [DCAT-US 3.0 feed](/api/datasets/dcat-us/3.0): Federal `data.json`-style catalog feed (supports `?limit=&offset=` paging).
 - [DCAT 3 feed](/api/datasets/dcat/): W3C DCAT 3 JSON-LD catalog feed.
 - [GeoDCAT-AP feed](/api/datasets/geodcat-ap/): GeoDCAT-AP 2.0.0 JSON-LD catalog feed.
 
 ## Data access
 
-- A dataset page at `/datasets/{id}` has its data at `/api/datasets/{id}`: description, license, source and freshness, extent, columns and `links` to its downloads, features and tiles.
-- Columns: `column_info` there gives each column's type, title, units, description and `value_labels`, what each stored code means. `/api/datasets/{id}/attributes/` lists every label when a column has too many to inline.
+- A dataset page at `/datasets/{id}` has its data at `/api/datasets/{id}`: description, license, source and freshness, extent and `links` to available resources.
+- Tiles: follow the `rel="tiles"` link in `/api/collections/{id}` for vector layers with geometry, rasters and mosaics.
+- [3D access](https://docs.getgeolens.com/guides/user/3d-datasets/): open the dataset page for 3D Tiles or COPC point clouds.
+
+### Vector datasets and tables
+
+- Columns: `column_info` in `/api/datasets/{id}` gives each column's type, title, units, description and `value_labels`, what each stored code means. `/api/datasets/{id}/attributes/` lists every label when a column has too many to inline.
 - Rows: `/api/datasets/{id}/rows/?limit=` — attribute rows a page at a time, with filters and sorting.
 - Counts and statistics: `POST /api/datasets/{id}/aggregate/` — exact counts, sums, histograms and group-by, with no download.
 - Features: `/api/collections/{id}/items` — GeoJSON features (OGC API — Features).
-- Export: `/api/datasets/{id}/export?format=parquet` — GeoParquet (also gpkg, geojson, shp, csv); query the result with DuckDB.
+- For tables without geometry, export CSV with `/api/datasets/{id}/export?format=csv`.
+- For vector data with geometry, export GeoParquet with `/api/datasets/{id}/export?format=parquet` and query the result with DuckDB. You can also use `gpkg`, `geojson`, `shp` or `csv` as the format.
 
 ## Maps and stories
 

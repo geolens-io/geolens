@@ -49,8 +49,8 @@ GeoLens s’adresse aux équipes dont les données spatiales sont dispersées en
 fichiers, bases de données, services web et catalogues STAC. Il réunit ces données dans un seul
 catalogue consultable et consigne l’origine de chaque jeu de données. Les équipes créent des
 cartes, des récits et des tableaux de bord dans le navigateur et les partagent avec des groupes ou
-le public, et QGIS, les scripts et les agents IA lisent les mêmes données via OGC API et STAC. Il
-s’exécute sur vos propres serveurs avec Docker Compose, n’envoie aucune télémétrie et est publié
+le public. QGIS, les scripts et les agents IA peuvent interroger les données vectorielles via
+OGC API Features. GeoLens s’exécute sur vos propres serveurs avec Docker Compose et est publié
 sous licence Apache 2.0.
 
 La [démonstration](https://demo.getgeolens.com) ne demande ni installation ni compte ; connectez-vous
@@ -66,10 +66,11 @@ Prévoyez 8 Go de mémoire pour Docker lors de l’installation. Avant la mise e
 ```sh
 curl -fsSL https://getgeolens.com/install.sh | sh    # clone, generate secrets, start the stack
 cd geolens
-grep '^GEOLENS_ADMIN_PASSWORD=' .env                  # the generated admin password
+grep -E '^GEOLENS_ADMIN_(USERNAME|PASSWORD)=' .env    # first sign-in only
 ```
 
-Ouvrez http://localhost:8080 et connectez-vous en tant que `admin` avec ce mot de passe.
+Ouvrez http://localhost:8080 et connectez-vous avec le nom d’utilisateur choisi (`admin` par
+défaut). Modifiez le mot de passe généré lorsque GeoLens vous le demande.
 [Installation](#installation) explique comment vérifier le script, compiler depuis les sources et
 exécuter en production.
 
@@ -198,9 +199,9 @@ fonctionner.
 
 ## Utiliser les données partout
 
-Les jeux de données vectoriels sont des collections OGC API Features, le catalogue est exposé en
-OGC API Records et STAC, et chaque couche dispose d’une URL de tuiles. Vous pouvez l’essayer sur la
-démonstration sans compte (la deuxième commande nécessite `jq`) :
+Explorez le catalogue avec OGC API Records et interrogez les données vectorielles avec OGC API
+Features. STAC répertorie les rasters et mosaïques publiés. Vous pouvez essayer ces commandes
+sur la démo sans compte. La deuxième nécessite `jq`.
 
 ```sh
 # Search the catalog (OGC API Records)
@@ -242,8 +243,8 @@ depuis le même projet. Le jeu de données conserve son URL.
 | OGC API Records | `/api/collections/datasets/items` | Recherche dans le catalogue depuis d’autres portails et outils |
 | STAC API 1.0 | `/api/stac/` | Clients STAC comme pystac-client et STAC Browser |
 | DCAT 3, DCAT-US 3.0 et GeoDCAT-AP en JSON-LD | `/api/datasets/dcat/`, `/api/datasets/dcat-us/3.0/`, `/api/datasets/geodcat-ap/` | Moissonnage vers les portails nationaux et européens de données ouvertes |
-| Tuiles vectorielles et tuiles raster COG | une URL de tuiles sur chaque couche | MapLibre, OpenLayers, Leaflet |
-| 3D Tiles et COPC | la page de chaque jeu de données 3D | CesiumJS, QGIS, Potree |
+| Tuiles vectorielles et tuiles raster COG | `rel="tiles"` · `/api/collections/{id}` | MapLibre, OpenLayers, Leaflet |
+| [3D Tiles et COPC](https://docs.getgeolens.com/guides/user/3d-datasets/) | la page de chaque jeu de données 3D | CesiumJS, QGIS, Potree |
 
 Les données s’exportent en GeoJSON, Shapefile, GeoPackage, CSV, FlatGeobuf, GeoParquet, PMTiles ou
 Cloud-Optimized GeoTIFF.
@@ -313,22 +314,28 @@ geolens publish examples/manifests/first-catalog/city-parks.geojson --name "City
 les sources dans un manifeste `geolens.yaml` et lancez `geolens apply` ;
 [`examples/manifests/`](examples/manifests/) contient des modèles.
 
-Pour charger les cartes et les jeux de données de la démonstration, exportez
-`GEOLENS_ADMIN_PASSWORD` depuis `.env` et lancez
-`python scripts/seed-showcase.py --username admin`. Le script nécessite Python 3.10+ et `httpx` et
-télécharge des données publiques depuis une douzaine de sources ; [scripts/README.md](scripts/README.md)
-donne les tailles et les options.
+Pour charger les cartes et les données de la démo, [exécutez le script de
+chargement](https://docs.getgeolens.com/guides/quickstart/#run-the-demo-seeder) avec le nom
+d’utilisateur et le mot de passe actuels de votre compte administrateur. Le mot de passe de
+`.env` sert à la configuration initiale. Le script télécharge des données publiques depuis
+plusieurs sites. Consultez les [volumes et options de téléchargement](scripts/README.md).
+
+Saisissez vos identifiants à l’invite comme indiqué dans le guide. Avec les options
+`--username/--password`, votre mot de passe peut apparaître dans l’historique des commandes
+ou dans la liste des processus.
 
 ## Confidentialité et accès
 
-- GeoLens n’envoie aucune télémétrie. Hormis les tuiles de fond de carte par défaut et les
-  services distants ou sources STAC que vos utilisateurs enregistrent, il n’effectue d’appels
-  sortants que pour les fonctions qu’un administrateur active. [EGRESS.md](EGRESS.md) les liste et
-  explique comment fonctionner en réseau isolé.
-- Vos données restent lisibles sans GeoLens. Les jeux de données vectoriels sont de simples tables
-  PostGIS dans un schéma `data`, les rasters sont des Cloud-Optimized GeoTIFF dans votre propre
-  stockage (disque local, S3/MinIO ou Azure Blob), et le catalogue s’exporte via OGC API, STAC et
-  DCAT.
+- GeoLens n’envoie aucune télémétrie d’utilisation. Une installation standard avec
+  `docker compose up` n’effectue aucun appel sortant côté serveur. Le navigateur peut
+  télécharger le fond de carte par défaut depuis OpenFreeMap, des images distantes dans les
+  fenêtres contextuelles et des ressources pour la documentation interactive de l’API. Pour
+  un réseau isolé, [vérifiez les requêtes du navigateur, les sources distantes et les
+  intégrations](EGRESS.md).
+- Vous pouvez lire les tables vectorielles dans PostGIS et ouvrir les fichiers Cloud Optimized
+  GeoTIFF dans d’autres outils SIG. Si vous changez de système, mettez à jour les URL des
+  clients et recréez les règles d’accès. Consultez les [possibilités
+  d’export](https://docs.getgeolens.com/guides/user/portability/).
 - La connexion utilise des comptes locaux ou OAuth 2.0/OIDC (Google, Microsoft, GitHub ou un
   fournisseur générique), avec rôles, groupes, permissions par jeu de données, clés d’API par utilisateur et
   journal d’audit. L’inscription libre est désactivée par défaut.
