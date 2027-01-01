@@ -3091,6 +3091,9 @@ jobs:
               echo "Browser test and suite failures (attempts include retries)"
               echo ""
               echo "$FAILED_SPECS"
+            elif [ "$E2E_RESULT" != success ] && [ "$E2E_RESULT" != skipped ]; then
+              echo ""
+              echo "No browser report was found for \`e2e-test\`, or it listed no failed tests. Read the run log."
             fi
           } > /tmp/nightly-body.md
 

@@ -334,6 +334,32 @@ def test_nightly_reports_suite_timeouts_without_publishing_error_details(tmp_pat
     assert "local setup" not in text
 
 
+@pytest.mark.parametrize(
+    ("outcome", "specs", "explained"),
+    [
+        ("failure", "", True),
+        ("cancelled", "", True),
+        ("failure", "- `builder.spec.ts:17`", False),
+        ("success", "", False),
+        ("skipped", "", False),
+    ],
+)
+def test_nightly_issue_points_to_the_log_when_no_spec_is_listed(
+    tmp_path, outcome, specs, explained
+):
+    step = _named_step(
+        "ci.yml", "nightly-e2e-report", "Open or refresh the tracking issue"
+    )
+    step = {**step, "run": step["run"].replace("/tmp/", f"{tmp_path}/")}
+    # No open issue, so the step creates one from its body file.
+    gh = f'if [ "$1 $2" = "issue create" ]; then cp "$8" "{tmp_path}/issue"; fi'
+    result = _run_step(
+        step, tmp_path, {"gh": gh}, E2E_RESULT=outcome, FAILED_SPECS=specs
+    )
+    assert result.returncode == 0, result.stderr
+    assert ("Read the run log." in (tmp_path / "issue").read_text()) is explained
+
+
 def _attach(tmp_path: Path, verify_body: str, **env: str):
     _require_jq()
     step = _named_step(
