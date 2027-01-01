@@ -12,6 +12,7 @@ import pytest
 from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.modules.auth.models import User
@@ -223,11 +224,7 @@ def test_dataset_prompt_has_no_filter_offer():
 async def test_restrict_tables_blocks_other_visible_tables(
     client: AsyncClient, test_db_session
 ):
-    """PR #531 review: dataset chat must be table-scoped, not just user-scoped.
-
-    With restrict_tables set, SQL referencing ANOTHER table the user can see
-    is rejected at the sandbox access check (intersection can only narrow).
-    """
+    """With restrict_tables set, another table the user can see is refused."""
     from app.platform.sandbox import SandboxError, validate_and_execute
 
     session = test_db_session
@@ -243,11 +240,12 @@ async def test_restrict_tables_blocks_other_visible_tables(
             restrict_tables=frozenset({target.table_name}),
         )
     assert exc_info.value.category == "table_not_accessible"
+    assert exc_info.value.__cause__ is None
 
-    # Sanity: the same query is allowed by RBAC when unrestricted — it fails
-    # later (the physical table was never created), NOT at the access check.
+    # Unrestricted, the query passes the access check and reaches the database,
+    # which refuses it because the table was never created.
     with pytest.raises(SandboxError) as exc_info:
         await validate_and_execute(
             f"SELECT count(*) FROM data.{other.table_name}", session, admin
         )
-    assert exc_info.value.category != "table_not_accessible"
+    assert isinstance(exc_info.value.__cause__, DBAPIError)

@@ -13,7 +13,8 @@ Pins the hardening decisions recorded in #565 (and its prerequisite #1011):
   fail-closed reader role) is actually threaded into the sandbox;
 - the single-tenant reader-role binding fails CLOSED here while chat's
   legacy best-effort fallback is unchanged;
-- errors carry only ``SandboxError.user_message``; internals never leak;
+- errors carry only ``SandboxError.user_message``; internals never leak
+  (``test_sandbox_caller_errors.py`` covers mistakes in the caller's SQL);
 - every query emits a durable audit event, success and rejection alike;
 - per-user and per-IP slowapi limits both fire.
 
@@ -26,7 +27,10 @@ import uuid
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
+from app.core.config import settings
 from app.platform.sandbox import SandboxError, validate_and_execute
 from app.platform.sandbox.executor import execute_safe
 from tests.factories import create_dataset
@@ -207,6 +211,43 @@ async def test_regrole_oid_cast_is_rejected(
     assert resp.json()["detail"] == "Query uses a disallowed type cast"
     # Sanitized: no role name or OID leaks in the response.
     assert "regrole" not in resp.text
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "gid::pg_catalog.int8",
+        "gid::pg_catalog.text::pg_catalog.bpchar",
+        "now()::pg_catalog.timestamptz IS NULL",
+        "'POINT(0 0)'::public.geometry IS NULL",
+        "CAST('POINT(0 0)' AS geometry(Point, 4326)) IS NULL",
+        "'[1,2]'::vector IS NULL",
+        "'(1,2)'::point::box IS NULL",
+        "'a b'::tsvector IS NULL",
+        "gid::numeric(10, 2)::varchar(5)",
+        "interval '1 day' IS NULL",
+        "(SELECT v.a FROM (VALUES (1)) AS v(a))",
+        "(SELECT s.gid FROM LATERAL (SELECT 1 AS gid) AS s)",
+        "now()::timestamp(0) with time zone IS NULL",
+        "pg_catalog.lower(label)",
+        "public.ST_X(ST_Point(1, 2))",
+    ],
+)
+async def test_shared_types_and_functions_are_allowed(
+    client: AsyncClient, admin_auth_header, test_db_session, expression
+):
+    owner = await _admin_id(client, admin_auth_header)
+    tbl = await _make_table(test_db_session, owner)
+
+    resp = await client.post(
+        "/query/",
+        json={
+            "sql": f"SELECT {expression} AS x FROM data.{tbl}",
+            "restrict_tables": [tbl],
+        },
+        headers=admin_auth_header,
+    )
+    assert resp.status_code == 200, resp.text
 
 
 async def test_schema_qualified_oid_cast_is_rejected(
@@ -1487,32 +1528,48 @@ def test_both_query_shapes_keep_the_logging_route_class():
 # ---------------------------------------------------------------------------
 
 
-async def test_execution_error_is_sanitized(
-    client: AsyncClient, admin_auth_header, test_db_session
+async def test_server_fault_is_sanitized(
+    client: AsyncClient, admin_auth_header, test_db_session, monkeypatch
 ):
-    """A real Postgres error (undefined column) must surface as the generic
-    user message only — no column name, no driver text, no __cause__."""
+    """A fault that isn't the caller's answers the generic message only."""
+    from app.platform.sandbox import executor
+
     headers = admin_auth_header
     owner = await _admin_id(client, headers)
     tbl = await _make_table(test_db_session, owner)
+    monkeypatch.setattr(executor, "_SINGLE_TENANT_READER_ROLE", "w565_no_such_role")
 
     resp = await client.post(
         "/query/",
-        json={
-            "sql": f"SELECT no_such_column_565 FROM data.{tbl}",
-            "restrict_tables": [tbl],
-        },
+        json={"sql": f"SELECT gid FROM data.{tbl}", "restrict_tables": [tbl]},
         headers=headers,
     )
     assert resp.status_code == 500
     assert resp.json()["detail"] == "Query failed"
-    assert "no_such_column_565" not in resp.text
-    assert "does not exist" not in resp.text
 
 
 # ---------------------------------------------------------------------------
 # Reader role: fail-closed here, best-effort for chat (executor level)
 # ---------------------------------------------------------------------------
+
+
+class TestSessionSettings:
+    @pytest.mark.parametrize("as_written", [False, True])
+    async def test_a_backslash_is_literal_whatever_the_server_default(
+        self, client, test_db_session, monkeypatch, as_written
+    ):
+        import app.core.db as db_module
+
+        engine = create_async_engine(
+            settings.test_database_url,
+            poolclass=NullPool,
+            connect_args={"server_settings": {"standard_conforming_strings": "off"}},
+        )
+        monkeypatch.setattr(db_module, "engine", engine)
+        result = await execute_safe(
+            test_db_session, r"SELECT 'a\' AS x, 'b' AS y", as_written=as_written
+        )
+        assert result.rows == [["a\\", "b"]]
 
 
 class TestReaderRoleBinding:

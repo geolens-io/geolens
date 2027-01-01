@@ -30,13 +30,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.tokens import TokenType
+from sqlglot.dialects.postgres import Postgres
+from sqlglot.tokens import Token, TokenType
 
 from app.core.identity import Identity
 from app.core.record_types import RECORD_TYPES, capabilities
 from app.modules.catalog.authorization import apply_visibility_filter, get_user_roles
 from app.modules.catalog.datasets.domain.models import Dataset, DatasetGrant, Record
 from app.platform.sandbox.schemas import SandboxError, ValidatedQuery
+from app.platform.sandbox.statement_calls import (
+    reject_unexamined_calls,
+    reject_unexamined_words,
+    reject_unreadable_notations,
+)
+from app.platform.sandbox.statement_text import STRING_TOKENS, canonical_statement
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -62,6 +69,51 @@ _OID_ALIAS_TYPES: frozenset[str] = frozenset(
         "cid",
         "tid",
     }
+)
+
+# Schemas a type or function may be qualified with.
+_SHARED_SCHEMAS: frozenset[str] = frozenset({"pg_catalog", "public"})
+
+# The types a cast may name beyond those sqlglot knows. PostgreSQL also makes
+# every table a type, so any other name is refused before it is looked up.
+_NAMED_TYPES: frozenset[str] = frozenset(
+    {
+        # PostgreSQL's own
+        "box",
+        "cidr",
+        "circle",
+        "jsonpath",
+        "line",
+        "lseg",
+        "macaddr",
+        "macaddr8",
+        "path",
+        "polygon",
+        "tsquery",
+        "tsvector",
+        "varbit",
+        # PostGIS, pgvector and other extensions
+        "box2d",
+        "box3d",
+        "citext",
+        "geography",
+        "geometry",
+        "halfvec",
+        "hstore",
+        "ltree",
+        "sparsevec",
+        "vector",
+    }
+)
+
+# The spellings sqlglot reads as a type, for a name written behind pg_catalog.
+_PARSED_TYPES: frozenset[str] = (
+    frozenset(
+        spelling.lower()
+        for spelling, token in Postgres.Tokenizer.KEYWORDS.items()
+        if token in Postgres.Parser.TYPE_TOKENS
+    )
+    - _OID_ALIAS_TYPES
 )
 
 _IDENTIFIER_TOKEN_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -92,6 +144,26 @@ _BLOCKED_FUNCTIONS: frozenset[str] = frozenset(
         "dblink_exec",
         "dblink_connect",
         "dblink_send_query",
+        # SQL given as text, whose tables are never checked
+        "ts_stat",
+        "ts_rewrite",
+        "query_to_xml",
+        "query_to_xmlschema",
+        "query_to_xml_and_xmlschema",
+        "cursor_to_xml",
+        "cursor_to_xmlschema",
+        "table_to_xml",
+        "table_to_xmlschema",
+        "table_to_xml_and_xmlschema",
+        "schema_to_xml",
+        "schema_to_xmlschema",
+        "schema_to_xml_and_xmlschema",
+        "database_to_xml",
+        "database_to_xmlschema",
+        "database_to_xml_and_xmlschema",
+        "connectby",
+        "crosstab",
+        "xpath_table",
         # Server info disclosure (Anonymous nodes)
         "current_setting",
         "set_config",
@@ -128,6 +200,15 @@ _BLOCKED_NILADIC_KEYWORDS: frozenset[str] = frozenset(
         "current_schema",
     }
 )
+
+# Every word PostgreSQL runs as a function without parentheses, in FROM too.
+_NILADIC_KEYWORDS: frozenset[str] = _BLOCKED_NILADIC_KEYWORDS | {
+    "current_date",
+    "current_time",
+    "current_timestamp",
+    "localtime",
+    "localtimestamp",
+}
 
 # Fail-closed allowlist, lowercased AS SQLGLOT PRODUCES THEM rather
 # than as SQL spells them (TO_CHAR is "time_to_str"): verify a new entry with
@@ -316,6 +397,64 @@ _ALLOWED_POSTGIS_FUNCTIONS: frozenset[str] = frozenset(
         "st_y",
         "st_ymax",
         "st_ymin",
+    }
+)
+
+
+# Every function that can be called with a whole table row as its only argument.
+# PostgreSQL also calls one for ``t.name`` when ``t`` has no column of that name. A
+# database test compares this list with the server's catalog.
+_WHOLE_ROW_FUNCTIONS: frozenset[str] = frozenset(
+    {
+        "any_out",
+        "any_value",
+        "anycompatible_out",
+        "anycompatiblenonarray_out",
+        "anyelement_out",
+        "anynonarray_out",
+        "array_agg",
+        "concat",
+        "count",
+        "cume_dist",
+        "dense_rank",
+        "first_value",
+        "hash_record",
+        "json_agg",
+        "json_agg_strict",
+        "json_build_array",
+        "json_build_object",
+        "jsonb_agg",
+        "jsonb_agg_strict",
+        "jsonb_build_array",
+        "jsonb_build_object",
+        "lag",
+        "last_value",
+        "lead",
+        "max",
+        "min",
+        "mode",
+        "num_nonnulls",
+        "num_nulls",
+        "percent_rank",
+        "pg_collation_for",
+        "pg_column_compression",
+        "pg_column_size",
+        "pg_column_toast_chunk_id",
+        "pg_restore_attribute_stats",
+        "pg_restore_relation_stats",
+        "pg_typeof",
+        "quote_literal",
+        "quote_nullable",
+        "rank",
+        "record_out",
+        "record_send",
+        "row_to_json",
+        "st_asflatgeobuf",
+        "st_asgeobuf",
+        "st_asgeojson",
+        "st_asmvt",
+        "to_json",
+        "to_jsonb",
     }
 )
 
@@ -903,6 +1042,365 @@ def _reject_oid_alias_casts(stmt: exp.Expression, sql: str) -> None:
             raise SandboxError("invalid_query", "Query uses a disallowed type cast")
 
 
+def _in_shared_schema(qualifier: exp.Expression | None) -> bool:
+    """Whether a type or function qualifier is one schema, and a shared one."""
+    return _folded_identifier(qualifier) in _SHARED_SCHEMAS
+
+
+def _refused_type(kind: exp.Expression | None) -> str:
+    """The refusal of a cast, naming the type unless it is quoted."""
+    message = "Query uses a disallowed type cast"
+    name = kind.expression if isinstance(kind, exp.Dot) else kind
+    if (
+        isinstance(name, exp.Identifier)
+        and not name.quoted
+        and _IDENTIFIER_TOKEN_RE.fullmatch(name.name)
+    ):
+        return f"{message}: {name.name[:_REFUSED_NAME_MAX]}"
+    return message
+
+
+def _function_qualifier(func: exp.Func) -> exp.Expression | None:
+    """What stands before the dot in ``data.sum(gid) FILTER (...)``, if anything."""
+    call: exp.Expression = func
+    # FILTER, WITHIN GROUP and the like wrap the call, and the dot is outside.
+    # AND, OR, casts and nested calls are functions too: each climbs for itself,
+    # so stopping there keeps a long chain linear.
+    while (
+        isinstance(parent := call.parent, exp.Expression)
+        and parent.this is call
+        and not isinstance(parent, (exp.Column, exp.Dot, exp.Func, exp.Table))
+    ):
+        call = parent
+    if isinstance(parent, exp.Dot):
+        return parent.this if parent.expression is call else None
+    if isinstance(parent, exp.Table) and parent.this is call:
+        return parent.args.get("db")
+    if isinstance(parent, exp.Column) and parent.this is call:
+        return parent.args.get("table")
+    return None
+
+
+def _reject_unshared_names(stmt: exp.Expression, sql: str) -> None:
+    """Reject types, and qualified functions, columns and tables, outside the shared names.
+
+    The answer never depends on whether the name exists.
+    """
+    for data_type in stmt.find_all(exp.DataType):
+        kind = data_type.args.get("kind")
+        if data_type.this != exp.DataType.Type.USERDEFINED:
+            continue
+        name = kind
+        allowed = _NAMED_TYPES
+        if isinstance(kind, exp.Dot):
+            name = kind.expression if _in_shared_schema(kind.this) else None
+            if _folded_identifier(kind.this) == "pg_catalog":
+                allowed = _NAMED_TYPES | _PARSED_TYPES
+        if _folded_identifier(name) not in allowed:
+            logger.info("sandbox.unshared_type", sql=sql)
+            raise SandboxError("invalid_query", _refused_type(kind))
+
+    for func in stmt.find_all(exp.Func):
+        qualifier = _function_qualifier(func)
+        if qualifier is not None and not _in_shared_schema(qualifier):
+            logger.info("sandbox.unshared_function", sql=sql)
+            raise SandboxError("invalid_query", "Query uses a disallowed function")
+
+    # PostgreSQL looks the schema up, so its answer would tell one that exists
+    # from one that doesn't.
+    for column in stmt.find_all(exp.Column):
+        schema = column.args.get("db")
+        if column.args.get("catalog") is not None or (
+            schema is not None and _folded_identifier(schema) != "data"
+        ):
+            logger.info("sandbox.unshared_column", sql=sql)
+            raise SandboxError(
+                "invalid_query",
+                "A column can only be qualified with its table or alias, or with "
+                "data and its table",
+            )
+
+    # PostgreSQL's answer would tell the database's own name from a wrong one.
+    for table in stmt.find_all(exp.Table):
+        if table.args.get("catalog") is not None:
+            logger.info("sandbox.table_with_database", sql=sql)
+            raise SandboxError(
+                "invalid_query",
+                "Write a table as data and its name, without the database",
+            )
+        # PostgreSQL reads `double precision` as a table and its alias.
+        if any(
+            isinstance(part, exp.Identifier)
+            and not part.args.get("quoted")
+            and len(part.name.split()) > 1
+            for part in table.parts
+        ):
+            logger.info("sandbox.table_of_two_words", sql=sql)
+            raise SandboxError(
+                "invalid_query", "Put a table name of two words in double quotes"
+            )
+
+
+# What PostgreSQL can attach to each of these. sqlglot also reads clauses of other
+# databases, where PostgreSQL reads a table and its alias, and more tables after it.
+_POSTGRES_CLAUSES: tuple[tuple[type[exp.Expression], frozenset[str]], ...] = (
+    (
+        exp.Select,
+        frozenset(
+            {
+                "distinct",
+                "expressions",
+                "from_",
+                "group",
+                "having",
+                "joins",
+                "limit",
+                "offset",
+                "order",
+                "where",
+                "windows",
+                "with_",
+            }
+        ),
+    ),
+    (
+        exp.SetOperation,
+        frozenset(
+            {
+                "distinct",
+                "expression",
+                "limit",
+                "offset",
+                "order",
+                "this",
+                "with_",
+            }
+        ),
+    ),
+    (
+        exp.Subquery,
+        frozenset(
+            {
+                "alias",
+                "joins",
+                "limit",
+                "offset",
+                "order",
+                "sample",
+                "this",
+                "with_",
+            }
+        ),
+    ),
+    (
+        exp.Table,
+        frozenset(
+            {
+                "alias",
+                "catalog",
+                "db",
+                "joins",
+                "only",
+                "ordinality",
+                "rows_from",
+                "sample",
+                "this",
+            }
+        ),
+    ),
+    (exp.Lateral, frozenset({"alias", "ordinality", "this"})),
+)
+
+
+def _reject_locks_and_parameters(stmt: exp.Expression, sql: str) -> None:
+    """Reject two valid forms that a read-only query without parameters can't run."""
+    if stmt.find(exp.Lock):
+        logger.info("sandbox.row_lock", sql=sql)
+        raise SandboxError(
+            "invalid_query",
+            "A query can't lock rows; leave out FOR UPDATE, FOR SHARE and the like",
+        )
+    if stmt.find(exp.Parameter):
+        logger.info("sandbox.parameter", sql=sql)
+        raise SandboxError(
+            "invalid_query",
+            "Query uses a parameter such as $1; write the value in its place",
+        )
+
+
+def _reject_foreign_clauses(stmt: exp.Expression, sql: str) -> None:
+    """Reject a clause PostgreSQL doesn't have, wherever sqlglot attached one."""
+    for kind, clauses in _POSTGRES_CLAUSES:
+        for node in stmt.find_all(kind):
+            foreign = [k for k, v in node.args.items() if v and k not in clauses]
+            if foreign:
+                logger.info("sandbox.foreign_clause", sql=sql, clauses=foreign)
+                raise SandboxError(
+                    "invalid_query", "Query uses a clause PostgreSQL doesn't have"
+                )
+
+
+_SYSTEM_RELATIONS = frozenset(
+    {
+        "geography_columns",
+        "geometry_columns",
+        "information_schema",
+        "raster_columns",
+        "raster_overviews",
+        "spatial_ref_sys",
+    }
+)
+
+
+def _is_system_name(name: str) -> bool:
+    """Whether PostgreSQL or PostGIS has a schema, table or view of such a name."""
+    return name.startswith("pg_") or name in _SYSTEM_RELATIONS
+
+
+def _reject_unrecorded_system_names(sql: str, tables: set[tuple[str, str]]) -> None:
+    """Reject a system name that may be a table and wasn't recorded as one.
+
+    The reader role can read the system views, which name every dataset table and
+    hold sample values. Like :func:`_reject_unrecorded_data_names` this reads the
+    words of the statement. They don't tell a table from a CTE or a bare column,
+    so only a column behind its table or alias can have such a name.
+    """
+    tokens = sqlglot.tokenize(sql, dialect="postgres")
+    for i, token in enumerate(tokens):
+        if token.token_type in STRING_TOKENS:
+            continue
+        name = _folded_word(token)
+        if not _is_system_name(name):
+            continue
+        qualifier = member = ""
+        if i > 1 and tokens[i - 1].token_type == TokenType.DOT:
+            qualifier = _folded_word(tokens[i - 2])
+        if i + 2 < len(tokens) and tokens[i + 1].token_type == TokenType.DOT:
+            member = _folded_word(tokens[i + 2])
+        # A recorded one is left to the access check, which refuses it.
+        recorded = (qualifier, name) in tables or (name, member) in tables
+        # The schema of an allowed function or type; what follows is judged itself.
+        is_schema = name == "pg_catalog" and member
+        is_column = qualifier and qualifier not in _SHARED_SCHEMAS and not member
+        if not (recorded or is_schema or is_column):
+            logger.info("sandbox.unrecorded_system_name", sql=sql)
+            raise SandboxError(
+                "invalid_query",
+                "Query uses a name that belongs to PostgreSQL or PostGIS. Give the "
+                "table an alias and write the column with it, and give a CTE or alias "
+                "another name",
+            )
+
+
+def _reject_unrecorded_data_names(sql: str, tables: set[tuple[str, str]]) -> None:
+    """Reject ``data.`` before anything but a table recorded for the access check.
+
+    The reader role can read every table in ``data``, and that schema is not on
+    the search path, so a statement can only reach a dataset by writing
+    ``data.name``. This reads the words of the statement that will run, not the
+    tree, so it also holds where sqlglot takes a table for something else.
+    """
+    tokens = sqlglot.tokenize(sql, dialect="postgres")
+    for schema, dot, name in zip(tokens, tokens[1:], tokens[2:]):
+        if (
+            dot.token_type == TokenType.DOT
+            and _folded_word(schema) == "data"
+            and ("data", _folded_word(name)) not in tables
+        ):
+            logger.info("sandbox.unrecorded_data_name", sql=sql)
+            raise SandboxError(
+                "invalid_query",
+                "After data. only a table from the query's FROM can follow. "
+                "Give an alias or CTE called data another name, and a table called "
+                "data an alias",
+            )
+
+
+def _folded_word(token: Token) -> str:
+    """The name a token spells, folded as :func:`_folded_identifier` folds it."""
+    quoted = token.token_type == TokenType.IDENTIFIER
+    return token.text if quoted else token.text.lower()
+
+
+def _reject_calls_without_parentheses(
+    stmt: exp.Expression, sql: str, buffer_scaffold: set[int]
+) -> None:
+    """Reject notations that call a function sqlglot doesn't see as one.
+
+    PostgreSQL reads ``(x).f`` as ``f(x)`` when ``x`` has no field ``f``, and
+    ``t.f`` too when ``t`` is a function in FROM that returns one value. No
+    allowed function returns rows, so none is needed in FROM. A keyword of
+    sqlglot's before a list of names is an alias list to it, and a call to
+    PostgreSQL, which has no alias list without a name. For ``t.f`` on a table
+    see :func:`_reject_whole_row_calls`.
+    """
+    for names in stmt.find_all(exp.Aliases, exp.TableAlias):
+        if isinstance(names, exp.Aliases) or (
+            names.args.get("columns") and names.this is None
+        ):
+            logger.info("sandbox.list_without_a_name", sql=sql)
+            raise SandboxError("invalid_query", "Query uses a disallowed function")
+    for node in stmt.find_all(exp.Dot, exp.From, exp.Join, exp.Lateral, exp.Table):
+        if isinstance(node, exp.Dot):
+            # A qualified type or function is checked by its own name.
+            refused = not (
+                isinstance(node.parent, exp.DataType)
+                or isinstance(node.expression, exp.Star)
+                or _is_qualified_call(node)
+            )
+            message = "A field can only be read from a table or its alias"
+        else:
+            source = node.this
+            if isinstance(node, exp.Table):
+                # A CTE of that name is only meant when the name is quoted.
+                refused = not isinstance(source, exp.Identifier) or (
+                    not source.quoted
+                    and node.args.get("db") is None
+                    and source.name.lower() in _NILADIC_KEYWORDS
+                )
+            elif isinstance(node, exp.Lateral):
+                refused = not isinstance(source, exp.Subquery)
+            else:
+                refused = not isinstance(
+                    source, (exp.Lateral, exp.Subquery, exp.Table, exp.Values)
+                )
+            message = "A function can't be used in FROM"
+        if refused and id(node) not in buffer_scaffold:
+            logger.info("sandbox.call_without_parentheses", sql=sql)
+            raise SandboxError("invalid_query", message)
+
+
+def _reject_whole_row_calls(
+    stmt: exp.Expression, sql: str, extra_blocked: frozenset[str] | None
+) -> None:
+    """Reject ``t.f`` where ``f`` is a refused function that takes a whole row.
+
+    The columns of ``t`` aren't known here, so a real column of such a name is
+    refused too, unless it is written without ``t``: PostgreSQL never calls a
+    function for a bare name. A name that is allowed as a call, such as
+    ``count``, stays usable as a column.
+    """
+    refused = _WHOLE_ROW_FUNCTIONS - _ALLOWED_FUNCTIONS - _ALLOWED_POSTGIS_FUNCTIONS
+    if extra_blocked is not None:
+        refused |= _WHOLE_ROW_FUNCTIONS & extra_blocked
+    for column in stmt.find_all(exp.Column):
+        name = _folded_identifier(column.this)
+        if column.table and name in refused:
+            logger.info("sandbox.whole_row_call", sql=sql, function=name)
+            raise SandboxError(
+                "invalid_query",
+                f"{name} is a function that can't be used here. To read a column of "
+                "that name, write it without its table or alias",
+            )
+
+
+def _is_qualified_call(dot: exp.Dot) -> bool:
+    return any(
+        _function_qualifier(func) is dot.this
+        for func in dot.expression.find_all(exp.Func)
+    )
+
+
 def _check_niladic_keywords(stmt: exp.Expression, sql: str) -> None:
     """Reject PostgreSQL's parenless identity keywords.
 
@@ -933,6 +1431,7 @@ def _check_niladic_keywords(stmt: exp.Expression, sql: str) -> None:
 def _check_function_allowlist(
     stmt: exp.Expression,
     sql: str,
+    buffer_scaffold: set[int],
     extra_blocked: frozenset[str] | None = None,
 ) -> None:
     """Fail-closed function check.
@@ -954,7 +1453,6 @@ def _check_function_allowlist(
     columns rather than functions (see _BLOCKED_NILADIC_KEYWORDS).
     """
     _check_niladic_keywords(stmt, sql)
-    buffer_scaffold = _canonical_buffer_exempt_ids(stmt)
     for func in stmt.find_all(exp.Func):
         # Sqlglot models AND/OR as Func subclasses, but a Connector
         # is a boolean operator rather than a callable. find_all walks its
@@ -1013,25 +1511,6 @@ def _check_function_allowlist(
         _validate_function_cost(func, fn_name, sql)
 
 
-def _strip_statement_terminator(sql: str) -> str:
-    """Drop the whole trailing run of ``;`` and anything after it.
-
-    ``execute_safe`` splices the validated SQL into
-    ``SELECT * FROM (<sql>) AS _q LIMIT n``, and a terminator inside those
-    parentheses is a syntax error. Cutting at the first of the trailing
-    SEMICOLON *tokens* takes ``;;`` and ``; ;`` (ordinary paste damage) with it,
-    leaves a ``;`` inside a literal or a comment alone, and leaves a second
-    statement in place for the multi-statement check below to reject.
-    """
-    tokens = sqlglot.tokenize(sql, dialect="postgres")
-    index = len(tokens)
-    while index and tokens[index - 1].token_type == TokenType.SEMICOLON:
-        index -= 1
-    if index == len(tokens):
-        return sql
-    return sql[: tokens[index].start].rstrip()
-
-
 def validate_sql(
     sql: str,
     *,
@@ -1044,13 +1523,16 @@ def validate_sql(
     Accepts: single SELECT, UNION, INTERSECT, EXCEPT.
     Rejects: INSERT, UPDATE, DELETE, DROP, CREATE, multi-statement, SELECT INTO.
 
+    Only the returned ``sql`` was checked, so run that and not the argument.
+
     ``extra_blocked_functions``, ``max_values_rows`` and ``max_output_columns``
     are the raw-SQL endpoint's extra guards: output-amplifying function names
     to reject, a per-VALUES tuple-count cap, and a projection-count cap.
     Left None (off) for AI chat.
     """
     try:
-        sql = _strip_statement_terminator(sql)
+        sql = canonical_statement(sql)
+        reject_unreadable_notations(sql)
         statements = sqlglot.parse(sql, dialect="postgres")
     except sqlglot.errors.SqlglotError as exc:
         # TokenError (an unterminated literal, identifier, comment or
@@ -1076,6 +1558,10 @@ def validate_sql(
         logger.info("sandbox.select_into", sql=sql)
         raise SandboxError("invalid_query", "Only SELECT queries are allowed")
 
+    _reject_locks_and_parameters(stmt, sql)
+
+    _reject_foreign_clauses(stmt, sql)
+
     _reject_too_many_output_columns(stmt, sql, max_output_columns)
 
     _reject_nested_mutation(stmt, sql)
@@ -1083,6 +1569,8 @@ def validate_sql(
     _reject_recursive_cte(stmt, sql)
 
     _reject_oid_alias_casts(stmt, sql)
+
+    _reject_unshared_names(stmt, sql)
 
     _reject_oversized_values(stmt, sql, max_values_rows)
 
@@ -1097,7 +1585,14 @@ def validate_sql(
         logger.info("sandbox.blocked_concat_operator", sql=sql)
         raise SandboxError("invalid_query", "Query uses a disallowed operator")
 
-    _check_function_allowlist(stmt, sql, extra_blocked=extra_blocked_functions)
+    # Matching a buffer renders and parses its template, so it is done once.
+    buffer_scaffold = _canonical_buffer_exempt_ids(stmt)
+    _check_function_allowlist(
+        stmt, sql, buffer_scaffold, extra_blocked=extra_blocked_functions
+    )
+    _reject_calls_without_parentheses(stmt, sql, buffer_scaffold)
+    _reject_whole_row_calls(stmt, sql, extra_blocked_functions)
+    reject_unexamined_calls(sql, stmt, _BLOCKED_FUNCTIONS)
 
     # For the ValidatedQuery contract and the emptiness gate. Table ACCESS
     # classification below is lexical, not by membership in this flat set.
@@ -1121,6 +1616,12 @@ def validate_sql(
         if _is_cte_reference(table):
             continue
         tables.add((schema, name))
+
+    _reject_unrecorded_data_names(sql, tables)
+    _reject_unrecorded_system_names(sql, tables)
+    reject_unexamined_words(
+        sql, stmt, _NAMED_TYPES | _PARSED_TYPES, _BLOCKED_NILADIC_KEYWORDS
+    )
 
     # The largest number of times any one base table is multiplied into the
     # statement's cardinality, following the CTE dependency graph. Callers
