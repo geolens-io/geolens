@@ -46,7 +46,9 @@ dependencies = [
     "numpy>=2.5.2",
     # >=8 permits the patched Starlette dependency below.
     "prometheus-fastapi-instrumentator>=8.1.0",
-    "authlib>=1.8.0",  # 1.8 runs AsyncOAuth2Client on httpx2, the transport the OAuth SSRF guard targets (also past CVE-2026-44681, fixed in 1.7.1)
+    # 1.10 checks the discovery document's issuer against the discovery URL. Microsoft
+    # multitenant and Azure AD B2C fail that until GeoLens passes the issuer it expects.
+    "authlib>=1.8.0,<1.10",  # 1.8 runs AsyncOAuth2Client on httpx2, the transport the OAuth SSRF guard targets (also past CVE-2026-44681, fixed in 1.7.1)
     # FastAPI parses form and file uploads with it.
     "python-multipart>=0.0.27",
     "httpx>=0.27",
