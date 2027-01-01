@@ -4,6 +4,8 @@ import { TerraDrawRectangleMode } from 'terra-draw';
 import { SpatialFilterPanel, bboxToRings } from '../SpatialFilterPanel';
 import { normalizeBboxLongitudes } from '@/lib/bbox';
 
+type AddedFeature = { id: string; geometry?: unknown };
+
 const ACROSS_SEAM = [[144.408, 72.18], [198.548, 72.18], [198.548, 81.41], [144.408, 81.41], [144.408, 72.18]];
 const draw = vi.hoisted(() => ({
   handlers: {} as Record<string, (id: string) => void>,
@@ -37,6 +39,7 @@ vi.mock('@vis.gl/react-maplibre', () => ({
 
 vi.mock('terra-draw', () => ({
   TerraDraw: vi.fn(function () {
+    const added: AddedFeature[] = [];
     const instance = {
     start: vi.fn(),
     stop: vi.fn(() => {
@@ -48,11 +51,14 @@ vi.mock('terra-draw', () => ({
     on: vi.fn((event: string, handler: (id: string) => void) => {
       draw.handlers[event] = handler;
     }),
-    addFeatures: (draw.addFeatures = vi.fn(() => draw.addResult)),
-    removeFeatures: (draw.removeFeatures = vi.fn()),
-    getSnapshotFeature: vi.fn(() => ({
-      geometry: { type: 'Polygon', coordinates: [draw.ring] },
+    addFeatures: (draw.addFeatures = vi.fn((features: AddedFeature[]) => {
+      if (draw.addResult.every((result) => result.valid)) added.push(...features);
+      return draw.addResult;
     })),
+    removeFeatures: (draw.removeFeatures = vi.fn()),
+    getSnapshotFeature: vi.fn((id: string) => added.find((feature) => feature.id === id) ?? {
+      geometry: { type: 'Polygon', coordinates: [draw.ring] },
+    }),
     };
     draw.instances.push(instance as never);
     return instance;
