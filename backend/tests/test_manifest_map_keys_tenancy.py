@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from contextlib import asynccontextmanager
+from unittest.mock import patch
 
 import pytest
 import sqlalchemy as sa
@@ -16,6 +17,7 @@ from sqlalchemy.pool import NullPool
 from app.core.db.tenant_session import current_tenant_var, install_tenant_session_hook
 from app.core.identity import IdentitySnapshot
 from app.modules.auth.models import Group, User
+from app.modules.catalog.maps import manifest_apply
 from app.modules.catalog.maps.manifest_keys import lock_map_key
 from app.modules.catalog.maps.manifest_sharing import lock_entry_groups
 from app.modules.catalog.maps.models import Map, MapGroupGrant
@@ -156,6 +158,28 @@ async def test_a_second_owner_in_the_tenant_cannot_take_a_key(tenants):
             await session.execute(sa.delete(Map).where(Map.id == theirs.id))
             await session.execute(sa.delete(User).where(User.id == colleague.id))
             await session.commit()
+
+
+async def test_a_key_taken_in_the_tenant_before_the_insert_answers_a050(tenants):
+    """A writer that doesn't hold the key's lock can still win the insert."""
+    ctx = tenants.ctx
+    real = manifest_apply._refuse_unreadable_layers
+
+    async def after_another_map_takes_the_key(*args):
+        async with tenants.session(ctx.tenant_a) as other:
+            other.add(Map(name="First", manifest_key=_KEY))
+            await other.commit()
+        await real(*args)
+
+    with patch.object(
+        manifest_apply, "_refuse_unreadable_layers", after_another_map_takes_the_key
+    ):
+        lost = await tenants.publish(ctx.tenant_a, ctx.user_a_id, "Second")
+
+    assert (lost.action, lost.map_id) == ("error", None)
+    assert _codes(lost) == [("A050", "error", None)]
+    [(_, name)] = (await tenants.keyed_maps()).values()
+    assert name == "First"
 
 
 @pytest.mark.parametrize("lock", [lock_map_key, lock_manifest_key])

@@ -10,7 +10,10 @@ and releases use semantic versioning.
 ### Changed
 
 - A map's manifest key is now unique per tenant instead of per server. An
-  install for one organization has one tenant, so its keys work as before.
+  install for one organization has one tenant, so its keys work as before. A
+  new map whose key another map takes while it is being published now answers
+  `A050` ("This map key is already in use.") instead of `A099`, which said to
+  try again.
 
 ## [1.38.1] - 2027-01-02
 

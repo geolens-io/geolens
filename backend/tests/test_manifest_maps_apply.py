@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import event, func, select, text, update
+from sqlalchemy import event, func, insert, select, text, update
 from sqlalchemy.engine import Engine
 
 from app.modules.catalog.datasets.domain.models import Dataset, Record
@@ -1105,6 +1105,32 @@ async def test_a_key_taken_between_the_check_and_the_insert_answers_a050(
     assert await _count(test_db_session, MapLayer, "lost-key") == 0
 
 
+async def test_another_unique_violation_during_an_apply_is_not_a_taken_key(
+    test_db_session, clean_tables
+):
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    other = Map(name="Other", created_by=admin.id)
+    test_db_session.add(other)
+    await test_db_session.commit()
+    other_id = other.id
+
+    async def repeat_a_map_id(session, *_):
+        await session.execute(insert(Map).values(id=other_id, name="Repeated"))
+
+    with patch.object(manifest_apply, "_refuse_unreadable_layers", repeat_a_map_id):
+        response = await _apply(
+            test_db_session,
+            admin,
+            _map("free-key", _layer(dataset_id=str(dataset_id))),
+        )
+
+    [failed] = response.maps
+    assert (failed.action, failed.map_id) == ("error", None)
+    assert _codes(failed) == [("A099", "error", None)]
+    assert await _count(test_db_session, Map, "free-key") == 0
+
+
 # ---------------------------------------------------------------------------
 # Datasets and maps in one request
 # ---------------------------------------------------------------------------
@@ -1878,7 +1904,8 @@ async def test_a_kept_layer_survives_its_dataset_becoming_readable_mid_apply(
 async def test_an_admin_cant_write_another_users_map_through_its_key(
     client, test_db_session, admin_auth_header, clean_tables, dry_run
 ):
-    """Keys are global, so a map key is the owner's, as a dataset key is."""
+    """A tenant's users share its keys, so a map key is the owner's, as a
+    dataset key is."""
     admin = await _admin(test_db_session)
     editor, _ = await _person(client, test_db_session, admin_auth_header)
     dataset_id = await _dataset(test_db_session, editor.id)
