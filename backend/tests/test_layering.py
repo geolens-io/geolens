@@ -1224,7 +1224,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Exports what a story asks about its maps' datasets too.
         "backend/app/modules/catalog/maps/service.py": 164,
         "backend/app/modules/catalog/search/service.py": 80,
-        "backend/app/modules/catalog/datasets/domain/service.py": 155,
+        "backend/app/modules/catalog/datasets/domain/service.py": 156,
         "backend/app/processing/ai/chat_service.py": 487,
         "backend/app/platform/extensions/defaults.py": 75,
     }
@@ -1516,6 +1516,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Records, datasets and their grant, translation and attribute children map
     # one catalog schema.
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
+    # One request's compile, view estimate, limits and caches, with the SQL of every
+    # operation; the estimate runs outside the sandbox, so it maps its own errors.
+    "backend/app/modules/catalog/datasets/domain/aggregate.py": 1000,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
     "backend/app/processing/analysis/tasks.py": 1443,

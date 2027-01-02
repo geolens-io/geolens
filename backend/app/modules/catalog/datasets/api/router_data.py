@@ -78,6 +78,7 @@ from app.modules.catalog.datasets.domain.service import (
     get_dataset_rows,
     get_related_datasets,
     get_row_bboxes,
+    layer_filter_fault,
     refuse_stranding_shared_maps,
     sortable_columns,
 )
@@ -344,7 +345,12 @@ async def get_dataset_rows_endpoint(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid filter parameters",
             )
-        raise
+        fault = layer_filter_fault(exc, json.loads(filter) if filter else None)
+        if fault is None:
+            raise
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=fault
+        ) from exc
 
     bboxes = None
     if with_bbox:

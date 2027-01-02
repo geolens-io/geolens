@@ -21,6 +21,7 @@ import uuid
 
 from asyncpg import BitString
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -124,6 +125,18 @@ async def compile_layer_filter(
     except HTTPException as exc:
         raise ValueError(str(exc.detail)) from exc
     return where_sql, binds
+
+
+def layer_filter_fault(exc: DBAPIError, cql2: dict[str, Any] | None) -> str | None:
+    """Say what is wrong with a layer's CQL2-JSON filter the database refused.
+
+    ``cql2`` already compiled. None when the filter isn't to blame for ``exc``.
+    """
+    if cql2 is None:
+        return None
+    from app.standards.ogc.filtering import cql2_fault_detail, parse_feature_cql2
+
+    return cql2_fault_detail(exc, parse_feature_cql2(json.dumps(cql2), "cql2-json"))
 
 
 def _filtered_ref(table_ref: str, layer_filter: LayerFilter | None) -> str:

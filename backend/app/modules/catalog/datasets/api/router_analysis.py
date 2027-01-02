@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.tenant_session import current_tenant_var, defer_async_with_tenant
@@ -26,6 +27,7 @@ from app.modules.catalog.datasets.domain.schemas import (
 from app.modules.catalog.datasets.domain.service import (
     compile_layer_filter,
     get_dataset,
+    layer_filter_fault,
     resolve_source_feature_count,
     run_analysis_preview,
 )
@@ -130,6 +132,23 @@ async def _compile_filter(
         ) from exc
 
 
+async def _count_features(
+    db: AsyncSession, dataset, cql2: dict[str, Any] | None, *, cap: int, layer_filter
+) -> int:
+    """The features ``cql2`` keeps, or 422 when the database refuses the filter."""
+    try:
+        return await resolve_source_feature_count(
+            db, dataset, cap=cap, layer_filter=layer_filter
+        )
+    except DBAPIError as exc:
+        fault = layer_filter_fault(exc, cql2)
+        if fault is None:
+            raise
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=fault
+        ) from exc
+
+
 # Size-gate ceilings live in app.platform.analysis_sql (shared with the
 # worker's pre-CTAS recheck). Counted via resolve_source_feature_count: the
 # cached snapshot when present, a LIMIT-bounded live count when it's NULL
@@ -164,8 +183,12 @@ async def _load_mask_dataset(
     layer_filter = await _compile_filter(
         db, dataset, mask_filter, bind_prefix="mask_filter"
     )
-    mask_count = await resolve_source_feature_count(
-        db, dataset, cap=MAX_MASK_LAYER_FEATURES, layer_filter=layer_filter
+    mask_count = await _count_features(
+        db,
+        dataset,
+        mask_filter,
+        cap=MAX_MASK_LAYER_FEATURES,
+        layer_filter=layer_filter,
     )
     if mask_count > MAX_MASK_LAYER_FEATURES:
         raise HTTPException(
@@ -509,8 +532,8 @@ async def analysis_materialize_endpoint(
 
     max_features = MAX_SOURCE_FEATURES.get(body.operation)
     if max_features is not None:
-        source_count = await resolve_source_feature_count(
-            db, dataset, cap=max_features, layer_filter=source_filter
+        source_count = await _count_features(
+            db, dataset, body.filter, cap=max_features, layer_filter=source_filter
         )
         if source_count > max_features:
             raise HTTPException(

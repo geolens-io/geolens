@@ -41,6 +41,10 @@ and releases use semantic versioning.
 - On a single-tenant server behind PgBouncer 1.20 or later in transaction mode,
   dataset exports now work in every format. Before, PgBouncer refused the
   statement timeout that all formats but GeoParquet sent as a connection option.
+- A filter with a geometry PostGIS can't use, such as a line with one point, now
+  gets a `400` from a dataset's table rows. An aggregate with a `bbox`, and an
+  analysis that is being saved or reads a mask layer, now answer `422`. They
+  answered `500` before. The message says the filter's geometry is invalid.
 
 ## [1.38.1] - 2027-01-02
 
