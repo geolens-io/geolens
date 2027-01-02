@@ -144,10 +144,8 @@ async def read_page(
         sql = f"DECLARE {_cursor_name()} NO SCROLL CURSOR FOR {sql}"
     # The feature service quotes the projection identifiers and binds filters.
     # codeql[py/sql-injection]
-    result = await db.execute(
-        where.bind(text(sql), limit=limit, **params),
-        execution_options=where.execution_options,
-    )
+    stmt = where.bind(text(sql), limit=limit, **params)
+    result = await db.execute(stmt, execution_options=where.execution_options)
     if stream:
         # codeql[py/sql-injection]
         result = await db.execute(text(f"FETCH NEXT FROM {_cursor_name()}"))
