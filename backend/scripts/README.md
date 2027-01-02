@@ -29,22 +29,22 @@ private overlay's own CI supplies the real installed package and database.
 
 **Script:** `test_alembic_upgrade_clean_db.sh`
 
-Runs `alembic upgrade head` against a freshly-initialized, throwaway
-PostGIS container. This is the semantic complement to the syntactic
-`down_revision` linkage check. It confirms
-the full migration chain from 0001 to latest actually applies without error
-on a clean DB and that the revision graph is well-formed.
+The test builds the [database image](../../db/Dockerfile) and starts two
+temporary PostgreSQL clusters. On the first, it runs the migration chain
+with a legacy tenant table and checks the resulting schema against the
+models with `alembic check`.
 
-The script builds the project's custom `./db` image (PostGIS + pgvector)
-and mounts `scripts/init-db.sh` into `/docker-entrypoint-initdb.d/` so
-the `postgis`, `pg_trgm`, `vector`, and `unaccent` extensions are present
-before alembic runs (the `0001_baseline.py` migration asserts these
-extensions exist and refuses to run without them).
+The second cluster starts without the source roles. The test replays the
+role definitions and memberships without passwords. It withholds
+`geolens_tenant_provisioner` to verify that a strict restore fails, then
+restores the same dump with the role present. It checks that the tenant
+writer still owns the table and the tile login can read the feature
+through the tenant reader. Neither the login nor any role it can switch to
+may insert, update, delete or truncate, even on a single column.
 
 ### Prerequisites
 
-- Docker daemon running locally (the script spins up a container and
-  builds the project's `./db` image).
+- A local Docker daemon with enough memory for both test databases.
 - `uv` installed (alembic runs through `uv run --no-dev`).
 - No other process listening on port `54399` (override with
   `ALEMBIC_TEST_DB_PORT` if the default collides). The script refuses
@@ -57,9 +57,9 @@ extensions exist and refuses to run without them).
 cd backend && ./scripts/test_alembic_upgrade_clean_db.sh
 ```
 
-Exits 0 on success, non-zero with diagnostics (container logs tail) on
-failure. The throwaway container is `docker rm -f`'d on every exit path,
-including Ctrl-C and unexpected signals (via `trap cleanup EXIT INT TERM`).
+The script exits nonzero on failure. It removes both test containers
+on exit, including after `INT` or `TERM`. Only the source cluster publishes
+a port, on loopback.
 
 #### Env overrides
 
@@ -78,20 +78,10 @@ including Ctrl-C and unexpected signals (via `trap cleanup EXIT INT TERM`).
 
 ### Limitations
 
-- Tests the schema-only path. Data migrations that depend on existing
-  rows (rare in this repo; the convention is "expand/contract DDL with
-  no row-mutation") would need a fixture step before `upgrade head`.
-- Does NOT run the application after migration. It only confirms alembic
-  exits 0. Application boot is exercised by the existing pytest
-  `test_db_session` fixture and by `docker compose up`.
-- The `POSTGIS_IMAGE_TAG` constant in the script (currently `18-3.6`)
-  documents the base image the test container is layered on top of.
-  The script builds the local `./db` image, so the resulting test
-  image always tracks `db/Dockerfile`'s `FROM` line, but if you bump
-  `db/Dockerfile`, also bump the `POSTGIS_IMAGE_TAG` comment in the
-  script to keep the documentation honest.
-- First run takes ~2-3 minutes to compile pgvector inside the image
-  build. Subsequent runs are seconds (cache hit on the `./db` image).
+The fixture covers one tenant and a database dump. It doesn't test
+application startup, password recovery or object storage. Use the
+[restore procedure](../../RUNBOOK.md#step-by-step-full-restore-db--object-storage)
+to rehearse recovery with matching files and credentials.
 
 ## Stored-secret re-encryption
 

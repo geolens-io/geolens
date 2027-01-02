@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
-# test_alembic_upgrade_clean_db.sh — exercise the full migration chain
-# against a freshly-initialized PostGIS container.
-#
-# A down_revision linkage check only verifies migration ordering. This
-# script is the semantic complement: does the chain actually APPLY against
-# a clean DB? It builds the project's custom PostGIS+pgvector
-# image (./db/Dockerfile), spins up a throwaway container with the
-# extensions-init script mounted, then runs `alembic upgrade head` from
-# `backend/` against that DB. Container is `docker rm -f`'d on every exit
-# path via trap (success, failure, signal).
+# Exercise the migration chain on clean PostGIS, then restore the upgraded
+# fixture on a separate cluster. A second database on the source would
+# silently reuse the roles that a database-only dump omits.
 #
 # Usage:
 #   cd backend && ./scripts/test_alembic_upgrade_clean_db.sh
@@ -32,7 +25,6 @@ POSTGIS_IMAGE_TAG="18-3.6"
 CONTAINER_NAME="geolens-alembic-test-$$"
 PG_PORT="${ALEMBIC_TEST_DB_PORT:-54399}"
 WAIT_SECONDS="${ALEMBIC_TEST_TIMEOUT:-60}"
-TEST_IMAGE="geolens-alembic-test:latest"
 PG_USER="geolens"
 PG_PASSWORD="test"
 PG_DB="geolens"
@@ -44,23 +36,24 @@ DB_BUILD_CONTEXT="${REPO_ROOT}/db"
 INIT_DB_SCRIPT="${REPO_ROOT}/scripts/init-db.sh"
 ROLE_RECONCILER="${REPO_ROOT}/scripts/lib/configure-runtime-db-role.sh"
 
-# Registered before the container starts so Ctrl-C drops it.
+SOURCE_ID=""
+RESTORE_ID=""
 cleanup() {
-  local exit_code=$?
-  # Only emit the cleanup banner if the container was actually started
-  if docker inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
-    echo ""
-    echo "Cleaning up throwaway container '${CONTAINER_NAME}'..."
-    docker rm -f "${CONTAINER_NAME}" >/dev/null 2>&1 || true
-  fi
+  local exit_code=$? id
+  for id in "${RESTORE_ID}" "${SOURCE_ID}"; do
+    if [ -n "${id}" ]; then
+      docker rm -f "${id}" >/dev/null || exit_code=1
+    fi
+  done
   exit "${exit_code}"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "==> test_alembic_upgrade_clean_db.sh — clean-DB alembic upgrade smoke (KNOWN-02)"
 echo "    Container: ${CONTAINER_NAME}"
 echo "    Port:      ${PG_PORT}"
-echo "    Image:     ${TEST_IMAGE} (built from ${DB_BUILD_CONTEXT})"
 echo ""
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -112,11 +105,11 @@ if _port_in_use; then
 fi
 
 # Build the test image (a cache hit is fast; the first run takes ~2-3 min for pgvector)
-echo "==> Building ${TEST_IMAGE} from ${DB_BUILD_CONTEXT} (cache-friendly)..."
-docker build -q -t "${TEST_IMAGE}" "${DB_BUILD_CONTEXT}" >/dev/null
+echo "==> Building the PostGIS test image from ${DB_BUILD_CONTEXT}..."
+image_id="$(docker build -q "${DB_BUILD_CONTEXT}")"
 
 echo "==> Starting container..."
-docker run -d \
+SOURCE_ID="$(docker create --tmpfs /var/lib/postgresql \
   --name "${CONTAINER_NAME}" \
   -p "127.0.0.1:${PG_PORT}:5432" \
   -e POSTGRES_USER="${PG_USER}" \
@@ -124,7 +117,8 @@ docker run -d \
   -e POSTGRES_DB="${PG_DB}" \
   -v "${INIT_DB_SCRIPT}:/docker-entrypoint-initdb.d/10-init.sh:ro" \
   -v "${ROLE_RECONCILER}:/usr/local/bin/configure-runtime-db-role:ro" \
-  "${TEST_IMAGE}" >/dev/null
+  "${image_id}")"
+docker start "${SOURCE_ID}" >/dev/null
 
 # Readiness needs three probes:
 #   1. pg_isready alone is not enough: init-db.sh runs after initial readiness,
@@ -230,6 +224,7 @@ if [ "${alembic_rc}" -eq 0 ]; then
   docker exec "${CONTAINER_NAME}" psql -v ON_ERROR_STOP=1 \
     -U "${PG_USER}" -d "${PG_DB}" -c \
     "INSERT INTO catalog.tenants (id, slug, name) VALUES ('${TENANT_ID}', 'legacy-owner-smoke', 'Legacy Owner Smoke'); CREATE SCHEMA ${TENANT_SCHEMA}; CREATE ROLE ${TENANT_READER} NOLOGIN; CREATE TABLE ${TENANT_SCHEMA}.legacy_features (id bigint PRIMARY KEY, name text); CREATE SEQUENCE ${TENANT_SCHEMA}.legacy_sequence; GRANT USAGE ON SCHEMA ${TENANT_SCHEMA} TO ${TENANT_READER}; GRANT SELECT ON ALL TABLES IN SCHEMA ${TENANT_SCHEMA} TO ${TENANT_READER}; ALTER DEFAULT PRIVILEGES IN SCHEMA ${TENANT_SCHEMA} GRANT SELECT ON TABLES TO ${TENANT_READER};" \
+    -c "INSERT INTO ${TENANT_SCHEMA}.legacy_features (id, name) VALUES (1, 'Legacy feature')" \
     >/dev/null
   uv run --no-dev alembic upgrade head || alembic_rc=$?
 fi
@@ -256,6 +251,7 @@ fi
 docker exec "${CONTAINER_NAME}" psql -v ON_ERROR_STOP=1 \
   -U "${PG_USER}" -d "${PG_DB}" -c \
   "CREATE ROLE geolens_oc_api_cycle LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; CREATE ROLE geolens_oc_tile_cycle LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS; GRANT geolens_tenant_control TO geolens_oc_api_cycle WITH INHERIT TRUE, SET FALSE; GRANT geolens_tenant_writer TO geolens_oc_api_cycle WITH INHERIT FALSE, SET TRUE; GRANT geolens_tenant_sandbox TO geolens_oc_api_cycle WITH INHERIT FALSE, SET TRUE; GRANT geolens_tile_gateway TO geolens_oc_tile_cycle WITH INHERIT FALSE, SET TRUE;" \
+  -c "GRANT CONNECT ON DATABASE ${PG_DB} TO geolens_oc_tile_cycle" \
   >/dev/null
 
 api_writer_role="$(docker exec "${CONTAINER_NAME}" psql -v ON_ERROR_STOP=1 \
@@ -295,6 +291,83 @@ if [ "${check_rc}" -ne 0 ]; then
   exit "${check_rc}"
 fi
 
+echo "==> Restoring the migrated fixture on a fresh PostgreSQL cluster..."
+# Memberships granted by the bootstrap superuser need that same grantor on
+# replay. Leave the source database name free for pg_restore --create.
+RESTORE_ID="$(docker create --network none --tmpfs /var/lib/postgresql \
+  -e POSTGRES_USER="${PG_USER}" -e POSTGRES_PASSWORD -e POSTGRES_DB=postgres \
+  "${image_id}")"
+docker start "${RESTORE_ID}" >/dev/null
+elapsed=0
+until docker exec "${RESTORE_ID}" pg_isready -q -h 127.0.0.1 -U "${PG_USER}" -d postgres; do
+  if [ "${elapsed}" -ge "${WAIT_SECONDS}" ]; then
+    echo "FAIL: restore cluster did not become ready within ${WAIT_SECONDS}s" >&2
+    exit 1
+  fi
+  # test-wait: only the final server accepts TCP connections after initdb.
+  sleep 1
+  elapsed=$((elapsed + 1))
+done
+
+docker exec "${SOURCE_ID}" pg_dump -Fc -U "${PG_USER}" -d "${PG_DB}" |
+  docker exec -i "${RESTORE_ID}" sh -c 'umask 077; cat > /var/lib/postgresql/fixture.dump'
+restore_sql=(docker exec -i "${RESTORE_ID}" psql -XqAt -v ON_ERROR_STOP=1 -U "${PG_USER}" -d postgres)
+docker exec "${SOURCE_ID}" pg_dumpall -U "${PG_USER}" --roles-only --no-role-passwords |
+  awk -v bootstrap="CREATE ROLE ${PG_USER};" '
+    $0 == bootstrap && !skipped { skipped = 1; next }
+    { print }
+    END { if (!skipped) exit 1 }
+  ' |
+  "${restore_sql[@]}"
+
+# Withhold just the provisioner. The exact same archive must restore once
+# its owner is available again. --create also restores database-level ACLs.
+restore=(docker exec "${RESTORE_ID}" pg_restore -U "${PG_USER}" -d postgres
+  --create --exit-on-error /var/lib/postgresql/fixture.dump)
+"${restore_sql[@]}" -c 'ALTER ROLE geolens_tenant_provisioner RENAME TO withheld_provisioner'
+if failure="$("${restore[@]}" 2>&1)"; then
+  echo "FAIL: strict restore succeeded without geolens_tenant_provisioner" >&2
+  exit 1
+fi
+if [[ "${failure}" != *'role "geolens_tenant_provisioner" does not exist'* ]]; then
+  echo "FAIL: strict restore failed for an unexpected reason" >&2
+  exit 1
+fi
+
+docker exec "${RESTORE_ID}" dropdb -U "${PG_USER}" "${PG_DB}"
+"${restore_sql[@]}" -c 'ALTER ROLE withheld_provisioner RENAME TO geolens_tenant_provisioner'
+"${restore[@]}"
+
+restored="$(docker exec "${RESTORE_ID}" psql -XqAt -v ON_ERROR_STOP=1 \
+  -U geolens_oc_tile_cycle -d "${PG_DB}" -c "
+    SET ROLE ${TENANT_READER};
+    SELECT feature.name FROM ${TENANT_SCHEMA}.legacy_features AS feature
+    WHERE feature.id = 1
+      AND (SELECT relowner FROM pg_class WHERE oid = feature.tableoid)
+          = '${TENANT_WRITER}'::regrole;")"
+if [ "${restored}" != "Legacy feature" ]; then
+  echo "FAIL: fresh restore did not preserve tenant data or writer ownership" >&2
+  exit 1
+fi
+
+# pg_has_role includes the login itself and gateway roles it does not inherit.
+writes="$(docker exec "${RESTORE_ID}" psql -XqAt -v ON_ERROR_STOP=1 \
+  -U geolens_oc_tile_cycle -d "${PG_DB}" -c "
+    SET ROLE ${TENANT_READER};
+    SELECT DISTINCT role.rolname || ' ' || privilege
+    FROM ${TENANT_SCHEMA}.legacy_features AS feature, pg_roles AS role,
+      unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE']) AS privilege
+    WHERE pg_has_role(session_user, role.oid, 'SET')
+      AND CASE WHEN privilege IN ('INSERT','UPDATE')
+        THEN has_any_column_privilege(role.oid, feature.tableoid, privilege)
+        ELSE has_table_privilege(role.oid, feature.tableoid, privilege)
+      END
+    ORDER BY 1;")"
+if [ -n "${writes}" ]; then
+  echo "FAIL: the tile login can write to ${TENANT_SCHEMA}.legacy_features as:" >&2
+  echo "${writes}" >&2
+  exit 1
+fi
+
 echo ""
-echo "OK: alembic upgrade head + check passed against a fresh DB (${TEST_IMAGE})"
-exit 0
+echo "OK: alembic upgrade head, check and fresh-cluster restore passed (${image_id}, PostGIS ${POSTGIS_IMAGE_TAG})"
