@@ -19,3 +19,7 @@ The frontend image bundles the Noto Sans Regular map label glyphs
 openmaptiles/fonts v2.0 from the Noto Sans font files. They are licensed under
 the SIL Open Font License 1.1, reproduced in
 frontend/public/fonts/LICENSE-Noto-Sans.txt.
+
+The CQL2 text parser (backend/app/standards/ogc/cql2_text.py) adapts grammar
+rules from pygeofilter (https://github.com/geopython/pygeofilter), Copyright (C)
+2021 EOX IT Services GmbH, under the MIT License reproduced in that file.

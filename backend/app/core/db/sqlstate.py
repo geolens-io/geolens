@@ -72,8 +72,14 @@ TYPE_FAULT_SQLSTATES = frozenset(
         "42804",  # datatype_mismatch
         "42846",  # cannot_coerce
         "42P18",  # indeterminate_datatype
+        "42725",  # ambiguous_function — no single candidate for the types
     }
 )
+
+# internal_error, which PostGIS also reports for a geometry it can't use: a ring
+# with too few points, or two geometries in different SRIDs. PostgreSQL's own
+# faults carry it too, so it blames a caller only where they sent a geometry.
+GEOMETRY_FAULT_SQLSTATE = "XX000"
 
 
 def is_caller_type_fault(exc: DBAPIError) -> bool:

@@ -10,7 +10,7 @@ import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
-from sqlalchemy.exc import DataError
+from sqlalchemy.exc import DataError, DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db.pg_ranges import INT8_MAX
@@ -50,6 +50,8 @@ from app.modules.catalog.search.router_saved import router as saved_search_route
 from app.standards.ogc.filtering import (
     build_queryables_response,
     build_record_schema_response,
+    cql2_fault_detail,
+    parse_cql2_filter,
 )
 from app.standards.ogc.utils import (
     build_url,
@@ -258,11 +260,17 @@ async def _handle_search(
             preferred_languages=preferred_languages,
             embedding=embedding,
         )
-    except DataError:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid spatial filter geometry",
-        )
+    except DBAPIError as exc:
+        detail = None
+        if filters.cql2_filter:
+            detail = cql2_fault_detail(
+                exc, parse_cql2_filter(filters.cql2_filter, filters.cql2_filter_lang)
+            )
+        if detail is None and isinstance(exc, DataError):
+            detail = "Invalid spatial filter geometry"
+        if detail is None:
+            raise
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
     datasets, total = dataset_page.datasets, dataset_page.total
     if filters.needs_attention:
         await attach_attention_reasons(db, datasets)
