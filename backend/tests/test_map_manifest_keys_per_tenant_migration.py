@@ -30,6 +30,8 @@ _NEW = {"uq_maps_manifest_key_global", "uq_maps_manifest_key_tenant"}
 async def key(test_db_session):
     """A key no other map has; its maps are deleted and the schema is at head
     afterwards."""
+    # A transaction left open stalls the CREATE INDEX CONCURRENTLY of 0123.
+    await test_db_session.commit()
     value = f"mig-{uuid.uuid4().hex}"
     yield value
     await fresh_query(
