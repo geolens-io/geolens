@@ -1,0 +1,160 @@
+"""A statement that carries a caller's CQL2 filter stays in no statement cache."""
+
+import json
+import uuid
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.core.db.compiled_cache import UNCACHED
+from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.processing.analysis.tasks import _materialize
+from app.standards.ogc.filtering import apply_cql2_filter
+
+from tests.factories import get_user_id
+from tests.test_analysis_layer_filter import _create_points
+from tests.test_analysis_materialize import _create_job
+
+pytestmark = pytest.mark.anyio
+
+
+def _filter(name: str, terms: int) -> dict:
+    """``name = 'keep' OR name IS NULL OR ...``; each length is a new shape."""
+    column = {"property": name}
+    return {
+        "op": "or",
+        "args": [{"op": "=", "args": [column, "keep"]}]
+        + [{"op": "isNull", "args": [column]}] * terms,
+    }
+
+
+def _kept(fragment: str) -> list[str]:
+    import app.core.db as db_module
+
+    cache = db_module.engine.sync_engine._compiled_cache
+    return [sql for entry in cache.values() if fragment in (sql := entry.string)]
+
+
+@pytest.fixture
+async def points(test_db_session) -> Dataset:
+    admin_id = await get_user_id(test_db_session, "admin")
+    return await _create_points(test_db_session, created_by=admin_id)
+
+
+def _requests(dataset_id: uuid.UUID) -> dict[str, tuple[str, str, dict, bool]]:
+    """Method, URL, parameters or body, and whether the filter is a JSON body."""
+    dataset = f"/datasets/{dataset_id}"
+    buffer = {"operation": "buffer", "distance_meters": 10}
+    world = {"bbox": "-1,-1,1,1"}
+    return {
+        "search": ("GET", "/search/datasets/", {}, False),
+        "search_text": ("GET", "/search/datasets/", {"q": "points"}, False),
+        "records": ("GET", "/collections/datasets/items", {}, False),
+        "items": ("GET", f"/collections/{dataset_id}/items", {}, False),
+        "items_page": ("GET", f"/collections/{dataset_id}/items", {"offset": 1}, False),
+        "items_sorted": (
+            "GET",
+            f"/collections/{dataset_id}/items",
+            {"sortby": "pop", "limit": 1},
+            False,
+        ),
+        "rows": ("GET", f"{dataset}/rows/", {}, False),
+        "aggregate": ("POST", f"{dataset}/aggregate/", {"op": "count"}, True),
+        "aggregate_view": (
+            "POST",
+            f"{dataset}/aggregate/",
+            {"op": "count", "bbox": [-1, -1, 1, 1]},
+            True,
+        ),
+        "preview": ("POST", f"{dataset}/analysis/preview/", buffer, True),
+        "preview_view": (
+            "POST",
+            f"{dataset}/analysis/preview/",
+            {**buffer, "bbox": [-1, -1, 1, 1]},
+            True,
+        ),
+        "items_bbox": ("GET", f"/collections/{dataset_id}/items", world, False),
+    }
+
+
+@pytest.mark.parametrize("route", _requests(uuid.UUID(int=0)))
+async def test_a_filtered_request_keeps_no_compiled_statement(
+    client: AsyncClient, admin_auth_header: dict, points: Dataset, route: str
+):
+    method, url, values, in_body = _requests(points.id)[route]
+    catalog = route.startswith(("search", "records"))
+    name = "license" if catalog else "kind"
+
+    for terms in range(1, 5):
+        expr = _filter(name, terms)
+        if in_body:
+            request = {"json": {**values, "filter": expr}}
+        else:
+            params = {**values, "filter": json.dumps(expr)}
+            if route != "rows":
+                params["filter-lang"] = "cql2-json"
+            request = {"params": params}
+        resp = await client.request(method, url, headers=admin_auth_header, **request)
+        assert resp.status_code == 200, resp.text
+
+    assert _kept(f"{name} IS NULL OR") == []
+
+
+async def test_the_worker_keeps_no_compiled_statement(points: Dataset, test_db_session):
+    admin_id = await get_user_id(test_db_session, "admin")
+    job = await _create_job(test_db_session, admin_id)
+
+    await _materialize(
+        job_id=str(job.id),
+        dataset_id=str(points.id),
+        user_id=str(admin_id),
+        operation="centroid",
+        title=f"Uncached {uuid.uuid4().hex[:6]}",
+        source_filter=_filter("kind", 3),
+    )
+
+    await test_db_session.refresh(job)
+    assert job.status == "complete", job.error_message
+    assert _kept("kind IS NULL OR") == []
+
+
+def test_a_filter_keeps_an_enclosing_statement_out_of_the_cache():
+    """The semantic arm reads the filtered ids as a subquery."""
+    plain = select(Record.id)
+    filtered = apply_cql2_filter(plain, "srid = 1", extent_match=lambda *_, **__: None)
+
+    for inner, cached in ((plain, True), (filtered, False)):
+        outer = select(Dataset.id).where(Dataset.record_id.in_(inner))
+        assert (outer._generate_cache_key() is not None) is cached
+
+
+async def test_a_filtered_statement_stays_prepared_on_no_connection(client):
+    """The test engine opens a connection per session, so this keeps one open."""
+    import app.core.db as db_module
+
+    prepared = text("SELECT statement FROM pg_prepared_statements")
+    repeated = select(Record.id).where(Record.license == "x")
+    engine = create_async_engine(db_module.engine.url)
+    try:
+        async with engine.connect() as conn:
+            for terms in range(1, 5):
+                filtered = apply_cql2_filter(
+                    select(Record.id),
+                    json.dumps(_filter("license", terms)),
+                    "cql2-json",
+                    extent_match=lambda *_, **__: None,
+                )
+                await conn.execute(filtered)
+                await conn.execute(
+                    text(f"SELECT 1 WHERE {' OR '.join(['1 = 1'] * terms)}"),
+                    execution_options=UNCACHED,
+                )
+                await conn.execute(repeated)
+            kept = (await conn.execute(prepared)).scalars().all()
+    finally:
+        await engine.dispose()
+
+    assert not [sql for sql in kept if "license IS NULL" in sql or "1 = 1" in sql]
+    assert len([sql for sql in kept if "license =" in sql]) == 1

@@ -6,6 +6,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.platform.analysis_sql import binds_referenced_by
 
 
@@ -38,7 +39,10 @@ async def create_bounded_output(
     """
     params = binds_referenced_by(select_sql, binds)
     await session.execute(
-        text(f"CREATE TABLE {out_ref} AS {select_sql} WITH NO DATA").bindparams(*params)
+        text(f"CREATE TABLE {out_ref} AS {select_sql} WITH NO DATA").bindparams(
+            *params
+        ),
+        execution_options=UNCACHED,
     )
     # Before indexing, a fresh heap with no external values needs only
     # its small auxiliary forks and the empty TOAST index. Reserve half
@@ -66,7 +70,8 @@ async def create_bounded_output(
     )
     try:
         await session.execute(
-            text(f"INSERT INTO {out_ref} {select_sql}").bindparams(*params)  # noqa: S608
+            text(f"INSERT INTO {out_ref} {select_sql}").bindparams(*params),  # noqa: S608
+            execution_options=UNCACHED,
         )
     except IntegrityError as exc:
         if (

@@ -25,6 +25,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.modules.catalog.datasets.domain._sql_safety import _safe_table_ref
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.modules.catalog.datasets.domain.schemas import (
@@ -158,7 +159,8 @@ async def resolve_source_feature_count(
     result = await db.execute(
         text(
             f"SELECT count(*) FROM (SELECT 1 FROM {ref} AS _t LIMIT :lim) AS _n"  # noqa: S608
-        ).bindparams(*binds, lim=cap + 1)
+        ).bindparams(*binds, lim=cap + 1),
+        execution_options=UNCACHED if layer_filter else {},
     )
     return int(result.scalar_one())
 

@@ -72,7 +72,7 @@ def validated_digest(raw: str | None) -> str | None:
 
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_OFFSET = re.compile(r"(Z|[+-]\d\d(:?\d\d)?)$")
+_OFFSET = re.compile(r"([Zz]|[+-]\d\d(:?\d\d)?)$")
 _COMPARISONS = {"=", "<>", "<", ">", "<=", ">="}
 
 
@@ -82,7 +82,7 @@ def _typed_literal(value: Any, pg_type: str) -> Any:
     if pg_type == "date":
         return {"date": value} if _DATE.fullmatch(value) else value
     stamp = value.strip().replace(" ", "T", 1)
-    if "T" not in stamp:
+    if "T" not in stamp.upper():
         stamp += "T00:00:00"
     if pg_type == "timestamp with time zone" and not _OFFSET.search(stamp):
         stamp += "Z"

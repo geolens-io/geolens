@@ -67,6 +67,7 @@ from app.standards.ogc.items_stream import (
     feature_collection_body,
 )
 from app.standards.ogc.filtering import (
+    MAX_COLLECTION_DEPTH,
     MAX_FEATURE_FILTER_BINDS,
     MAX_FEATURE_FILTER_LENGTH,
     MAX_FILTER_DEPTH,
@@ -697,7 +698,9 @@ FILTER_BAD_REQUEST_RESPONSE = {
         "Bad request. Either a query parameter is invalid, or the `filter` was "
         "refused. A CQL2 filter is refused when it names a queryable this "
         "collection does not publish, or uses an operator this server does not "
-        "implement; when it is longer than "
+        "implement; when a CQL2 JSON timestamp isn't a full date, or a date and "
+        "time; when a geometry collection nests deeper than "
+        f"{MAX_COLLECTION_DEPTH} levels; when it is longer than "
         f"{MAX_FEATURE_FILTER_LENGTH:,} characters; when it nests deeper than "
         f"{MAX_FILTER_DEPTH} levels; or when it expands to more than "
         f"{MAX_FEATURE_FILTER_BINDS:,} bound parameters. The last two are "

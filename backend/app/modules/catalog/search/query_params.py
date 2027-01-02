@@ -16,6 +16,11 @@ from app.core.geo import check_wrap_turns
 from app.core.record_types import RECORD_TYPES
 from app.modules.catalog.features.service import parse_bbox
 from app.modules.catalog.search.service import SearchFilters
+from app.standards.ogc.filtering import (
+    MAX_COLLECTION_DEPTH,
+    MAX_FILTER_DEPTH,
+    MAX_GEOMETRY_TESTS,
+)
 
 _ALLOWED_RECORD_TYPES = frozenset(RECORD_TYPES)
 _ALLOWED_SORT_BY = {"relevance", "date_added", "name", "title", "last_updated"}
@@ -97,7 +102,14 @@ class SearchQueryParams(BaseModel):
         max_length=10000,
         alias="filter",
         validation_alias="filter",
-        description="CQL2 filter expression",
+        description=(
+            f"CQL2 filter expression. It can nest at most {MAX_FILTER_DEPTH} levels, "
+            "where a run of `AND`s or `OR`s counts as one, and test the geometry at "
+            f"most {MAX_GEOMETRY_TESTS} times. A geometry collection can nest at most "
+            f"{MAX_COLLECTION_DEPTH} levels. In CQL2 JSON, a timestamp is a full "
+            "date, such as `2026-05-01`, or a date and time, such as "
+            "`2026-05-01T12:00:00Z`."
+        ),
     )
     cql2_filter_lang: str = Query(
         "cql2-text",

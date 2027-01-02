@@ -8,6 +8,7 @@ from typing import NamedTuple
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var
 from app.platform.sql_text import quote_ident_for_text
@@ -22,6 +23,10 @@ class PageFilter(NamedTuple):
 
     def bind(self, stmt, **params):
         return self.with_types(stmt.bindparams(**self.binds, **params))
+
+    @property
+    def execution_options(self) -> dict:
+        return UNCACHED if self.sql else {}
 
     def with_types(self, stmt):
         return stmt.bindparams(*self.typed_binds) if self.typed_binds else stmt
@@ -139,7 +144,10 @@ async def read_page(
         sql = f"DECLARE {_cursor_name()} NO SCROLL CURSOR FOR {sql}"
     # The feature service quotes the projection identifiers and binds filters.
     # codeql[py/sql-injection]
-    result = await db.execute(where.bind(text(sql), limit=limit, **params))
+    result = await db.execute(
+        where.bind(text(sql), limit=limit, **params),
+        execution_options=where.execution_options,
+    )
     if stream:
         # codeql[py/sql-injection]
         result = await db.execute(text(f"FETCH NEXT FROM {_cursor_name()}"))

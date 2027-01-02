@@ -26,6 +26,7 @@ from sqlalchemy.exc import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.tenant_schema import tenant_data_schema
 from app.core.db.tenant_session import current_tenant_var, tenant_task
 from app.core.tenancy import is_multi_tenant
@@ -272,7 +273,8 @@ async def _count_features_bounded(
     """Live row count, stopping at ``cap + 1`` so the probe stays bounded."""
     sql = f"SELECT count(*) FROM (SELECT 1 FROM {table_ref} AS _t LIMIT :lim) AS _n"  # noqa: S608
     result = await session.execute(
-        text(sql).bindparams(*binds_referenced_by(sql, binds), lim=cap + 1)
+        text(sql).bindparams(*binds_referenced_by(sql, binds), lim=cap + 1),
+        execution_options=UNCACHED,
     )
     return int(result.scalar_one())
 

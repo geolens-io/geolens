@@ -23272,7 +23272,7 @@ export type GetCollectionItemsCollectionsDatasetIdItemsGetData = {
 
 export type GetCollectionItemsCollectionsDatasetIdItemsGetErrors = {
     /**
-     * Bad request. Either a query parameter is invalid, or the `filter` was refused. A CQL2 filter is refused when it names a queryable this collection does not publish, or uses an operator this server does not implement; when it is longer than 10,000 characters; when it nests deeper than 50 levels; or when it expands to more than 1,000 bound parameters. The last two are resource bounds rather than syntax errors, so the filter can be valid CQL2 and still be declined: an `IN` list reaches the parameter ceiling well before the character limit, since `render_postcompile` expands it to one parameter per member. Both are answered deterministically, so a client that splits the filter and pages the results gets the same rows.
+     * Bad request. Either a query parameter is invalid, or the `filter` was refused. A CQL2 filter is refused when it names a queryable this collection does not publish, or uses an operator this server does not implement; when a CQL2 JSON timestamp isn't a full date, or a date and time; when a geometry collection nests deeper than 5 levels; when it is longer than 10,000 characters; when it nests deeper than 50 levels; or when it expands to more than 1,000 bound parameters. The last two are resource bounds rather than syntax errors, so the filter can be valid CQL2 and still be declined: an `IN` list reaches the parameter ceiling well before the character limit, since `render_postcompile` expands it to one parameter per member. Both are answered deterministically, so a client that splits the filter and pages the results gets the same rows.
      */
     400: ProblemDetail;
     /**
@@ -34839,7 +34839,7 @@ export type SearchDatasetsEndpointSearchDatasetsGetData = {
         /**
          * Filter
          *
-         * CQL2 filter expression
+         * CQL2 filter expression. It can nest at most 50 levels, where a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. A geometry collection can nest at most 5 levels. In CQL2 JSON, a timestamp is a full date, such as `2026-05-01`, or a date and time, such as `2026-05-01T12:00:00Z`.
          */
         filter?: string | null;
         /**
