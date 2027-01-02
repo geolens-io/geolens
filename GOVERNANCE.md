@@ -56,6 +56,10 @@ form, stable publish manifest version, or CLI command or flag keeps working for
 the later of the next minor release and 90 days. The changelog gives its removal
 date under **Deprecated**.
 
+A fix for a security problem or for wrong results may remove the old form at once
+when keeping it would be unsafe. Its pull request and [UPGRADING.md](UPGRADING.md)
+say that it skips the period and why.
+
 ## Roadmap and priorities
 
 Priorities are tracked openly through GitHub issues and milestones. Feature ideas

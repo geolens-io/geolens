@@ -51,7 +51,7 @@ A non-zero exit there (a failed migration, schema drift) is what blocks the rest
 
 - **Backend (FastAPI):** Edit files under `backend/`. The API container mounts the source directory and reloads on changes.
 - **Frontend (React):** Edit files under `frontend/`. The `frontend` Docker service runs Vite, which provides hot module replacement automatically — edits to `frontend/src/` reload in the browser within a second.
-- **Migrations:** Add new Alembic migrations under `backend/alembic/versions/`. Run them with `make migrate`, which reruns the one-shot `migrate` service to apply `alembic upgrade heads` (plural: the stack can carry several migration heads).
+- **Migrations:** Add new Alembic migrations under `backend/alembic/versions/`. Run them with `make migrate`, which reruns the one-shot `migrate` service to apply `alembic upgrade heads` (plural, because an installed overlay adds its own head; this repository keeps one).
 
 ### Running tests
 
@@ -335,9 +335,9 @@ For the following, open an issue or comment on the existing one and wait for a m
 - A change to the extension Protocols or registry contracts ([Product](../AGENTS.md#product)).
 - A migration that drops or renames a column or table, narrows a column, or could lose existing data ([Code Review Rules](../AGENTS.md#code-review-rules)).
 - A change that breaks callers of the REST API, the map or dashboard JSON that clients write, stable publish manifest versions, or CLI commands and flags, and any change to what the OGC API, STAC, DCAT or tile endpoints return other than a fix that brings them closer to their specification ([Product](../AGENTS.md#product)).
-- A new outbound call, which needs an admin opt-in and a row in [EGRESS.md](../EGRESS.md), or a wider default CSP ([Product](../AGENTS.md#product)).
+- A new outbound call, which needs an opt-in (an admin setting, or an explicit user action) and a row in [EGRESS.md](../EGRESS.md), or a wider default CSP ([Product](../AGENTS.md#product)).
 - Access control, SSRF and GDAL handling, or credentials ([Security](../AGENTS.md#security), Rules 1 to 3). If the change fixes a vulnerability, report it privately as described below instead of opening an issue.
-- A new dependency ([Working Principles](../AGENTS.md#working-principles)).
+- A new dependency ([Third-party material](../AGENTS.md#third-party-material)).
 - Any issue labeled `needs-design`.
 
 One thing isn't open for discussion: an existing open feature never moves behind an edition, license or availability check, and the standards endpoints are never gated ([Product](../AGENTS.md#product)).

@@ -35,6 +35,10 @@ and releases use semantic versioning.
   new map whose key another map takes while it is being published now answers
   `A050` ("This map key is already in use.") instead of `A099`, which said to
   try again.
+- The [deprecation policy](GOVERNANCE.md#deprecation-policy) now states its
+  exception. A fix for a security problem or for wrong results may remove the
+  old form without the usual notice when keeping it would be unsafe.
+  `UPGRADING.md` will say when a release does this.
 
 ### Fixed
 

@@ -4,6 +4,7 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 ## Conventions
 
+- **Vulnerabilities**: report them privately, as [SECURITY.md](../../.github/SECURITY.md) says, and keep their details out of issues, PRs, comments and commits until a maintainer publishes the fix.
 - **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
 - **Read an issue**: `gh issue view <number> --comments`, filtering comments by `jq` and also fetching labels.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
@@ -27,7 +28,7 @@ GitHub shares one number space across issues and PRs. Resolve an ambiguous `#42`
 
 ## When a skill says “publish to the issue tracker”
 
-Create a GitHub issue.
+Create a GitHub issue, unless it describes a vulnerability (see Conventions).
 
 ## When a skill says “fetch the relevant ticket”
 
