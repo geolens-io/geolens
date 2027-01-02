@@ -2,6 +2,7 @@
 
 import math
 import re
+import time
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
@@ -10,6 +11,7 @@ import structlog
 
 from app.core.config import settings
 from app.platform.timestamptz_text import utc_timestamptz_text
+from app.processing.tiles.pool import TILE_POOL_COMMAND_TIMEOUT_SECONDS
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -863,8 +865,11 @@ async def _fetch_rendered_tile(
         # An empty name is PostgreSQL's unnamed statement, which the next one
         # replaces. By default asyncpg names it and closes it only once the
         # connection prepares something new.
+        started = time.monotonic()
         statement = await executor.prepare(query, name="")
-        row = await statement.fetchrow(*args)
+        # One command timeout covers both steps, as it does for fetchrow above.
+        left = TILE_POOL_COMMAND_TIMEOUT_SECONDS - (time.monotonic() - started)
+        row = await statement.fetchrow(*args, timeout=left)
     if row is None or not row[0]:
         return None
     return RenderedTile(bytes(row[0]), bool(row[1]))

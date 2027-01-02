@@ -476,6 +476,9 @@ async def _one_connection_pool(monkeypatch, **options):
     options = {"command_timeout": 10, **options}
     async with asyncpg.create_pool(dsn=dsn, min_size=1, max_size=1, **options) as pool:
         monkeypatch.setattr(pool_module, "_tile_pool", pool)
+        monkeypatch.setattr(
+            service, "TILE_POOL_COMMAND_TIMEOUT_SECONDS", options["command_timeout"]
+        )
         monkeypatch.setattr("app.processing.tiles.router.get_tile_cache", lambda: None)
         yield pool
 
@@ -522,6 +525,7 @@ async def test_a_filtered_tile_that_fails_leaves_the_connection_clean(
                 pool, cluster_table, 0, 0, 0, filter_sql=filter_sql
             )
         )
+        # test-wait: the query has to be running on the server when it is cancelled
         await asyncio.wait([request], timeout=1 if limit == "cancel" else None)
         request.cancel()
         with pytest.raises(raised):
@@ -532,6 +536,36 @@ async def test_a_filtered_tile_that_fails_leaves_the_connection_clean(
         assert await pool.fetchval("SELECT pg_backend_pid()") == backend
         assert await _prepared_tiles(pool) == []
         assert await _cluster_count(client, cluster_table, _cmp("=", "name", "a"))
+
+
+async def test_a_filtered_tile_has_one_time_limit(client, cluster_table, monkeypatch):
+    """A second's wait for a lock leaves the query half a second of its 1.5."""
+    async with _one_connection_pool(monkeypatch, command_timeout=1.5) as pool:
+        dsn = settings.test_database_url.replace("+asyncpg", "")
+        blocker = await asyncpg.connect(dsn)
+        try:
+            transaction = blocker.transaction()
+            await transaction.start()
+            await blocker.execute(
+                f"LOCK TABLE data.{cluster_table} IN ACCESS EXCLUSIVE MODE"
+            )
+            request = asyncio.create_task(
+                service.get_cluster_tile(
+                    pool,
+                    cluster_table,
+                    0,
+                    0,
+                    0,
+                    filter_sql="(SELECT pg_sleep(1)) IS NOT NULL",
+                )
+            )
+            # test-wait: the lock has to hold up the prepare for part of the limit
+            await asyncio.sleep(1)
+            await transaction.rollback()
+            with pytest.raises(TimeoutError):
+                await request
+        finally:
+            await blocker.close()
 
 
 async def test_a_filtered_tile_runs_in_the_callers_transaction_and_role(

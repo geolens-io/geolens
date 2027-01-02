@@ -1546,8 +1546,9 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # the Enterprise overlay pins _check_cold_rehydrate here.
     "backend/app/processing/tiles/router.py": 3417,
     # The tile and cluster SQL with the sampling, column rules and fetch they share;
-    # the fetch also keeps a filtered tile's statement out of the driver's cache.
-    "backend/app/processing/tiles/service.py": 1017,
+    # the fetch also keeps a filtered tile's statement out of the driver's cache,
+    # under one time limit for preparing and running it.
+    "backend/app/processing/tiles/service.py": 1022,
     # SQL allowlisting, name checks and cost validation must share canonical AST
     # resolution.
     "backend/app/platform/sandbox/validator.py": 2269,
