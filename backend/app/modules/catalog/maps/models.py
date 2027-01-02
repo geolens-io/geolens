@@ -60,10 +60,17 @@ class Map(Base):
             postgresql_where=text("forked_from IS NOT NULL"),
         ),
         Index(
-            "uq_maps_manifest_key",
+            "uq_maps_manifest_key_global",
             "manifest_key",
             unique=True,
-            postgresql_where=text("manifest_key IS NOT NULL"),
+            postgresql_where=text("tenant_id IS NULL AND manifest_key IS NOT NULL"),
+        ),
+        Index(
+            "uq_maps_manifest_key_tenant",
+            "tenant_id",
+            "manifest_key",
+            unique=True,
+            postgresql_where=text("tenant_id IS NOT NULL AND manifest_key IS NOT NULL"),
         ),
         # No composite Map.visibility + created_by index: EXPLAIN showed no seq
         # scan below ~10k rows, so its write and disk cost isn't worth it yet.
@@ -150,7 +157,7 @@ class Map(Base):
         ForeignKey("catalog.maps.id", ondelete="SET NULL"), nullable=True
     )
 
-    # The identity a publish manifest gives the map, unique across the server.
+    # The identity a publish manifest gives the map, unique per tenant.
     # A duplicate starts without one; an ownership transfer keeps it.
     manifest_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
 

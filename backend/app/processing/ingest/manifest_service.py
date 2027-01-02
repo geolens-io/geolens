@@ -534,9 +534,9 @@ async def _admit_staged_source(
 async def _admit_key_dataset(db: AsyncSession, dataset: Any, user: Identity) -> None:
     """Admit the caller to the dataset a manifest key already names.
 
-    Keys are global, so write access alone would let a key someone else
-    created steer an admin's source into that person's dataset. Only the
-    dataset's owner may update or reference it through its key.
+    A tenant's users share its keys, so write access alone would let a key
+    someone else created steer an admin's source into that person's dataset.
+    Only the dataset's owner may update or reference it through its key.
     """
     # Lazy import: processing/ must not import app.modules.catalog.* at module
     # level (layering invariant).

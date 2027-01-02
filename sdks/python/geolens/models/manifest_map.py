@@ -28,7 +28,8 @@ T = TypeVar("T", bound="ManifestMap")
 class ManifestMap:
     """
     Attributes:
-        key (str): Stable map identity key, unique across the server. A key on a map the caller can't edit answers A050.
+        key (str): Stable map identity key, unique per tenant, by default the whole server. A key on a map the caller
+            can't edit answers A050.
         name (str): The map's name. Publishing another name renames the map the key already names, with warning A078.
         layers (list[ManifestMapLayer]):
         description (None | str | Unset):

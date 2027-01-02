@@ -46,11 +46,11 @@ from app.modules.catalog.datasets.domain.models import (
 from app.modules.catalog.group_sharing import SharePlan, level_with_groups
 from app.modules.catalog.maps.manifest_apply import (
     MAP_APPLY_FAILED,
-    _lock_map_key,
     _may_edit_maps,
     _refusal,
     _writable_map,
 )
+from app.modules.catalog.maps.manifest_keys import lock_map_key
 from app.modules.catalog.maps.manifest_messages import (
     OTHER_REFUSAL,
     SHARING_LOWERED_FIRST,
@@ -313,7 +313,7 @@ async def _narrow_one(
     is returned when the attempt was refused or failed."""
     try:
         if judged is not None:
-            await _lock_map_key(session, entry.key)
+            await lock_map_key(session, entry.key)
             await lock_entry_groups(session, entry)
         plan = await _plan(session, entry, user, entries, lock=judged is not None)
         if judged is not None:

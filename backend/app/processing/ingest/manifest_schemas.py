@@ -46,8 +46,8 @@ ManifestMapKey = Annotated[
         max_length=128,
         pattern=_MANIFEST_KEY_PATTERN,
         description=(
-            "Stable map identity key, unique across the server. A key on a "
-            "map the caller can't edit answers A050."
+            "Stable map identity key, unique per tenant, by default the whole "
+            "server. A key on a map the caller can't edit answers A050."
         ),
     ),
 ]

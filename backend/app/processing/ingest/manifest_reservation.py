@@ -19,6 +19,8 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.db.tenant_session import current_tenant_var
+from app.core.tenancy import is_multi_tenant
 from app.platform.extensions import get_processing_port
 from app.platform.jobs import ledger
 from app.platform.jobs.models import (
@@ -127,14 +129,16 @@ def downloading_stage_marker() -> dict[str, str]:
 
 
 async def lock_manifest_key(db: AsyncSession, key: str) -> None:
-    """Serialize check-and-reserve for one manifest key.
+    """Serialize check-and-reserve for one of the tenant's manifest keys.
 
     Transaction-scoped and blocking. End the transaction before any network
     I/O and before the next entry, or two manifests deadlock on two keys.
     """
+    tenant = current_tenant_var.get() if is_multi_tenant() else None
+    scope = key if tenant is None else f"{tenant}:{key}"
     await db.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
-        {"lock_key": f"manifest_apply:{key}"},
+        {"lock_key": f"manifest_apply:{scope}"},
     )
 
 

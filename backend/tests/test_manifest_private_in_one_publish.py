@@ -700,7 +700,7 @@ async def test_a_busy_map_is_named_as_the_reason(test_db_session, user, data):
     async def busy(*_args):
         raise CatalogLockConflict("held")
 
-    with patch.object(manifest_narrowing, "_lock_map_key", busy):
+    with patch.object(manifest_narrowing, "lock_map_key", busy):
         result, [on_map], _ = await _publish(
             test_db_session,
             user,

@@ -33,6 +33,7 @@ from app.modules.catalog.group_sharing import (
     lock_groups,
     plan_share_groups,
 )
+from app.modules.catalog.maps.manifest_keys import map_named
 from app.modules.catalog.maps.manifest_messages import (
     GROUP_LEFT_OFF,
     MORE_VISIBLE,
@@ -62,7 +63,7 @@ async def lock_entry_groups(session: AsyncSession, entry: Any) -> None:
         set(entry.groups),
         select(MapGroupGrant.group_id)
         .join(Map, Map.id == MapGroupGrant.map_id)
-        .where(Map.manifest_key == entry.key),
+        .where(map_named(entry.key)),
     )
 
 

@@ -20,7 +20,7 @@ from typing import Any, NamedTuple
 import structlog
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select, text
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.identity import Identity
@@ -45,6 +45,12 @@ from app.modules.catalog.maps.manifest_columns import (
     expression_icons,
     named_columns,
     rename_layer_columns,
+)
+from app.modules.catalog.maps.manifest_keys import (
+    lock_map_key,
+    lost_map_key,
+    map_key_in_use,
+    map_named,
 )
 from app.modules.catalog.maps.manifest_layers import lost_ramp, plan_layer_stack
 from app.modules.catalog.maps.manifest_republish import (
@@ -309,15 +315,15 @@ async def _writable_map(
 
     ``(None, True)`` when no map has the key, and ``(None, False)`` for a map
     the caller can't write or doesn't own, so nothing of it reaches the
-    caller. Keys are global, so an admin's write access alone would let a key
-    someone else created steer the admin's publish into that person's map;
-    only the owner writes a map through its key, as for dataset keys. With
-    ``lock`` the writer's map is returned as read under its row lock, which
-    the builder and sharing writes take too, held until the transaction
-    ends.
+    caller. A tenant's users share its keys, so an admin's write access alone
+    would let a key someone else created steer the admin's publish into that
+    person's map; only the owner writes a map through its key, as for dataset
+    keys. With ``lock`` the writer's map is returned as read under its row
+    lock, which the builder and sharing writes take too, held until the
+    transaction ends.
     """
     map_obj = (
-        await session.execute(select(Map).where(Map.manifest_key == key))
+        await session.execute(select(Map).where(map_named(key)))
     ).scalar_one_or_none()
     if map_obj is None:
         return None, True
@@ -366,14 +372,6 @@ async def _stored_layers(
         session, (layer.dataset_id for layer in layers), user
     )
     return [(layer, datasets.get(layer.dataset_id)) for layer in layers], busy
-
-
-async def _lock_map_key(session: AsyncSession, key: str) -> None:
-    """Serialize the applies of one map key until the transaction ends."""
-    await session.execute(
-        text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_key, 0))"),
-        {"lock_key": f"manifest_map:{key}"},
-    )
 
 
 def _known_keys(
@@ -679,15 +677,7 @@ async def _check_map(session: AsyncSession, entry: Any, request: _Request) -> _P
         session, entry.key, request.user, lock=not request.dry_run
     )
     if entry.create_only and map_obj is not None:
-        conflict = _message(
-            KEY_NOT_WRITABLE,
-            "error",
-            "This map key is already in use.",
-            fix="Use a different key for the new map.",
-        )
-        return _Plan(
-            result={"map_key": entry.key, "action": "error", "messages": [conflict]}
-        )
+        return _Plan(result=map_key_in_use(entry.key))
     return await _plan_map(session, entry, request, map_obj, writable)
 
 
@@ -1154,7 +1144,7 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
     """Check and write one map in a transaction of its own, which commits
     only when everything for the map was written."""
     try:
-        await _lock_map_key(session, entry.key)
+        await lock_map_key(session, entry.key)
         await lock_entry_groups(session, entry)
         plan = await _check_map(session, entry, request)
         if plan.result["action"] == "error":
@@ -1171,8 +1161,10 @@ async def _apply_map(session: AsyncSession, entry: Any, request: _Request) -> di
     except (HTTPException, CatalogLockConflict) as exc:
         await session.rollback()
         return _error_result(entry.key, _refusal(exc))
-    except Exception:  # broad: one map's failure must not fail the other maps
+    except Exception as exc:  # broad: one map's failure must not fail the other maps
         await session.rollback()
+        if lost_map_key(exc):
+            return map_key_in_use(entry.key)
         log.exception("manifest_map_apply_failed", map_key=entry.key)
         return _error_result(entry.key, MAP_APPLY_FAILED)
     try:

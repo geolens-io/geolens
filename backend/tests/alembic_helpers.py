@@ -51,6 +51,10 @@ This module is the one place that knows about refuse-to-coerce downgrades:
   source format or any refresh run the ``database`` origin kind. Normalized
   automatically by deleting those runs and rebinding those datasets as
   uploads, since ordinary database import tests leave both behind.
+- ``0122_map_manifest_keys_per_tenant``: fails while maps of two tenants share
+  a manifest key. Not auto-cleaned; the tests that commit such rows
+  (test_manifest_map_keys_tenancy and
+  test_map_manifest_keys_per_tenant_migration) remove them themselves.
 
 If a future migration gains a refuse-to-coerce downgrade, teach this module
 about it rather than adding cleanup to individual test files.
