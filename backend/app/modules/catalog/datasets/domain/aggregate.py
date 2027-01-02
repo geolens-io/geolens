@@ -60,6 +60,7 @@ from app.modules.catalog.datasets.domain.service import (
     _safe_table_ref,
     compile_layer_filter,
     is_sortable_column,
+    layer_filter_fault,
     preview_slot_bound,
 )
 from app.modules.catalog.features.service import (
@@ -675,7 +676,7 @@ async def _sandboxed(
 
 
 async def _planned_rows(
-    db: AsyncSession, planned_source: str, bbox: Sequence[float], binds: list[Any]
+    db: AsyncSession, planned_source: str, request: AggregateRequest, binds: list[Any]
 ) -> int:
     """The planner's row estimate for a view, under the aggregate timeout."""
     await db.execute(text(f"SET LOCAL statement_timeout = {AGGREGATE_TIMEOUT_MS}"))
@@ -683,7 +684,7 @@ async def _planned_rows(
         return await planner_row_estimate(
             db,
             planned_source,
-            f"WHERE {_bbox_predicate(bbox, 't')}",
+            f"WHERE {_bbox_predicate(request.bbox, 't')}",
             {},
             lambda stmt: stmt.bindparams(*binds_referenced_by(planned_source, binds)),
         )
@@ -691,6 +692,8 @@ async def _planned_rows(
         if is_query_canceled(exc):
             raise SandboxError("query_timeout", "Query timed out") from exc
         raise_if_unavailable(exc)
+        if fault := layer_filter_fault(exc, request.filter):
+            raise SandboxError("query_data_error", fault) from exc
         raise
 
 
@@ -967,7 +970,7 @@ async def run_aggregate(
     async with _aggregate_slots:
         over_estimate = False
         if judge_view:
-            estimate = await _planned_rows(db, planned_source, bbox, binds)
+            estimate = await _planned_rows(db, planned_source, request, binds)
             over_estimate = estimate > MAX_VIEW_ROWS
         # Detached first: the rollback that returns the pooled connection
         # would expire every loaded instance, the caller's user included.

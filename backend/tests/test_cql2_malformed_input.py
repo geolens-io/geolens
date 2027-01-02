@@ -12,6 +12,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import InternalError
 
+from app.core.db.pg_ranges import INT8_MAX, INT8_MIN
 from app.modules.catalog.datasets.domain.models import Dataset
 from app.standards.ogc.filtering import (
     MAX_COLLECTION_DEPTH,
@@ -207,6 +208,32 @@ async def test_a_literal_of_the_wrong_type_is_a_400(
 
     assert resp.status_code == 400, resp.text
     assert "detail" in resp.json()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", _SEARCH_AND_RECORDS)
+@pytest.mark.parametrize("lang", ["cql2-text", "cql2-json"])
+@pytest.mark.parametrize(
+    ("number", "status_code"),
+    [(INT8_MIN, 200), (INT8_MIN - 1, 400), (INT8_MAX, 200), (INT8_MAX + 1, 400)],
+)
+async def test_arithmetic_takes_exactly_the_bigint_range(
+    client: AsyncClient, route: str, lang: str, number: int, status_code: int
+):
+    # A property takes a number in its column's own range, so this adds two numbers.
+    offset = -INT8_MAX if number > 0 else INT8_MAX
+    total = {"op": "+", "args": [number, offset]}
+    expr = {
+        "cql2-text": f"srid > {number} + {offset}",
+        "cql2-json": json.dumps({"op": ">", "args": [{"property": "srid"}, total]}),
+    }[lang]
+    resp = await client.get(
+        _SEARCH_AND_RECORDS[route], params={"filter-lang": lang, "filter": expr}
+    )
+
+    assert resp.status_code == status_code, resp.text
+    if status_code == 400:
+        assert "out of range" in resp.json()["detail"]
 
 
 _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'

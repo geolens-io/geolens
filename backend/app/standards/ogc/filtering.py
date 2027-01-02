@@ -27,7 +27,7 @@ from sqlalchemy import and_
 from sqlalchemy.exc import DBAPIError
 
 from app.core.db.compiled_cache import UncachedClause
-from app.core.db.pg_ranges import INT8_MAX, check_pg_value_range
+from app.core.db.pg_ranges import INT8_MAX, INT8_MIN, check_pg_value_range
 from app.core.db.sqlstate import (
     GEOMETRY_FAULT_SQLSTATE,
     is_caller_type_fault,
@@ -431,7 +431,7 @@ def _operand_error(node: Any) -> str | None:
             if not isinstance(operand, (pgf_ast.Node, int, float)):
                 return "arithmetic takes numbers"
             # Python multiplies literals exactly, to more digits than a bind can hold.
-            if isinstance(operand, int) and abs(operand) > INT8_MAX:
+            if isinstance(operand, int) and not INT8_MIN <= operand <= INT8_MAX:
                 return "a number in arithmetic is out of range"
             if (
                 isinstance(operand, pgf_ast.Attribute)

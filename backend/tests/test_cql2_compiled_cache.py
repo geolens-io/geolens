@@ -1,4 +1,4 @@
-"""A statement that carries a caller's CQL2 filter stays in no statement cache."""
+"""A statement that carries a filter a caller wrote stays in no statement cache."""
 
 import json
 import uuid
@@ -147,6 +147,38 @@ async def test_a_bounded_count_keeps_no_compiled_statement(points: Dataset):
 
     assert counted == page.total == 6
     assert _kept("kind IS NULL OR") == []
+
+
+@pytest.mark.parametrize("fmt", ["parquet", "csv", "kml"])
+async def test_an_export_keeps_no_compiled_statement(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    points: Dataset,
+    test_db_session,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+    fmt: str,
+):
+    async def converted(*args, **kwargs):
+        """ogr2ogr runs the filter on a connection of its own."""
+        output = tmp_path / "export" / f"points.{fmt}"
+        output.parent.mkdir()
+        output.write_bytes(b"converted")
+        return str(output), output.name, "application/octet-stream"
+
+    monkeypatch.setattr("app.processing.export.selection.export_dataset", converted)
+    # Without a recorded count the selection is counted first.
+    points.feature_count = None
+    await test_db_session.commit()
+
+    resp = await client.get(
+        f"/datasets/{points.id}/export",
+        params={"format": fmt, "where": "kind = 'keep' OR kind = 'other'"},
+        headers=admin_auth_header,
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert _kept("'other'") == []
 
 
 @pytest.mark.parametrize("operation", ["centroid", "dissolve"])

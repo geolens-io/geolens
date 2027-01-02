@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.sqlstate import is_query_canceled
 from app.platform.dataset_origin import geolens_owns_table
 from app.platform.http.ranges import parse_byte_range
@@ -217,7 +218,8 @@ async def _count_selected_features(
     if where is not None:
         await read_filter_strings_as_rendered(db)
     result = await db.execute(
-        text(sql).bindparams(limit=_MAX_EXPORT_FEATURES + 1, **params)
+        text(sql).bindparams(limit=_MAX_EXPORT_FEATURES + 1, **params),
+        execution_options=UNCACHED,
     )
     return result.scalar_one()
 
@@ -248,7 +250,8 @@ async def _kml_needs_repair(
     try:
         result = await db.execute(
             # codeql[py/sql-injection]
-            text(sql).bindparams(**params)
+            text(sql).bindparams(**params),
+            execution_options=UNCACHED,
         )
     except DBAPIError as exc:
         if is_query_canceled(exc):

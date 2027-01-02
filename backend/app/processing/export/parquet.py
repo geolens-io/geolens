@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.sqlstate import WRONG_OBJECT_TYPE, sqlstate
 from app.core.runtime.staging import ensure_staging_ready
 from app.processing.export.ogr import (
@@ -602,7 +603,8 @@ async def plan_parquet_export(
         await read_filter_strings_as_rendered(db)
     count = (
         await db.execute(
-            text(count_sql).bindparams(**params, __cap=_MAX_EXPORT_FEATURES + 1)
+            text(count_sql).bindparams(**params, __cap=_MAX_EXPORT_FEATURES + 1),
+            execution_options=UNCACHED,
         )
     ).scalar_one()
     if count > _MAX_EXPORT_FEATURES:
@@ -680,7 +682,7 @@ async def _stream_batches(
     cols: dict[str, list] = {name: [] for name in attr_names}
     held = 0
 
-    result = await db.stream(text(sql).bindparams(**params))
+    result = await db.stream(text(sql).bindparams(**params), execution_options=UNCACHED)
     while rows := await result.fetchmany(_FETCH_ROWS):
         for row in rows:
             for i, name in enumerate(attr_names):

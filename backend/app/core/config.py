@@ -587,7 +587,7 @@ class Settings(
     ingest_jobs_retention_days: int = Field(default=30, ge=0)
 
     # Statement deadline for the API, in seconds; 0 disables it.
-    # Applied to every transaction the API process opens (handlers open
+    # Applied to every transaction on the API's main engine (handlers open
     # request-scoped sessions directly in 20+ modules, not just get_db), as
     # SET LOCAL never a startup parameter so DB_USE_EXTERNAL_POOLER=true
     # still connects. The worker is excluded; see app/core/statement_timeout.py.
