@@ -16,8 +16,8 @@ and releases use semantic versioning.
   try again.
 - The [deprecation policy](GOVERNANCE.md#deprecation-policy) now states its
   exception. A fix for a security problem or for wrong results may remove the
-  old form without the usual notice when keeping it would be unsafe, and
-  `UPGRADING.md` says so.
+  old form without the usual notice when keeping it would be unsafe.
+  `UPGRADING.md` will say when a release does this.
 
 ## [1.38.1] - 2027-01-02
 

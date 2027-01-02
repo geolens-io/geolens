@@ -3,16 +3,19 @@
 While an upgrade rolls out, processes from the previous release keep serving
 against the migrated schema. An ``upgrade()`` that drops or renames a column
 or table, or narrows a column, breaks every old process that still reads it.
-AGENTS.md ("Code Review Rules") requires expand/contract instead: keep the old
-form for one release and drop it in a later minor.
+AGENTS.md ("Code Review Rules") asks for expand/contract by default: keep the
+old form for one release and drop it in a later minor. The exception is a
+migration whose own ``UPGRADING.md`` step tells operators which service to stop
+first.
 
 This module parses every ``backend/alembic/versions/*.py`` and inspects the
 code ``upgrade()`` can reach: its body plus the module-level functions and
 constants it names, transitively. ``downgrade()`` is free to drop. It flags
 destructive Alembic operations, SQL text that spells them, and, as a
 backstop, any string mentioning ``DROP``/``RENAME`` that no pattern explains.
-Existing hits live in ``ALLOWLIST`` with an exact hit count and a reason; the
-allowlist only shrinks.
+Accepted hits live in ``ALLOWLIST`` with an exact hit count and a reason. A
+migration that uses the exception gets an entry there whose reason names the
+service to stop. An entry whose migration has no hit left must be removed.
 
 Known limits: SQL assembled at runtime from non-literal pieces is read with
 ``{}`` in place of each piece, helpers imported from other modules are not

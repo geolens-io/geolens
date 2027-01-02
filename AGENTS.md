@@ -11,7 +11,7 @@ These commitments constrain every change:
 - **Open-core boundary.** Everything here is Apache-2.0, and an open feature stays open: never move one behind an edition, license or availability check, and never gate `backend/app/standards/` or data export. Paid add-ons plug in through the Protocols in `backend/app/platform/extensions/`, and public code never imports private packages. Changing a Protocol's required members or a registry contract bumps `EXTENSION_API_VERSION` in its `version.py`, with a note on what changed. See `EDITIONS.md`.
 - **One organization per deployment.** Tenant columns, mode-gated RLS, tenant context and extension ports are dormant by design, so leave them in place. `multi_tenant` mode refuses to start without an isolation overlay.
 - **No telemetry; outbound calls are opt-in.** A new server or browser outbound call needs an opt-in (an admin setting, or an explicit user action) and a row in `EGRESS.md`. Keep the default CSP's `script-src` at `'self'` plus WebAssembly; operators add hosts with `CSP_SCRIPT_SRC_EXTRA`.
-- **Public contracts.** OGC API Features/Records, STAC, DCAT and the tile endpoints follow their specifications. The REST API may change between minor releases: state contract changes in the PR and the CHANGELOG. When a change breaks callers, keep the old form working for the later of the next minor release and 90 days, and record its removal date under `### Deprecated`. `GOVERNANCE.md` holds the policy and lists what it covers. A fix for a security problem or wrong results may skip the period when the old form can't be kept safely; the PR and `UPGRADING.md` then say so. SDKs follow the API, and MCP tools are exempt. The QGIS plugin and other desktop clients live in their own repositories, so a search here won't show every caller.
+- **Public contracts.** OGC API Features/Records, STAC, DCAT and the tile endpoints follow their specifications. The REST API may change between minor releases: state contract changes in the PR and the CHANGELOG. When a change breaks callers, keep the old form working for the later of the next minor release and 90 days, and record its removal date under `### Deprecated`. This covers REST routes and fields, map and dashboard JSON that clients write, stable publish manifest versions, and CLI commands and flags (policy: `GOVERNANCE.md`). A fix for a security problem or wrong results may skip the period when the old form can't be kept safely; the PR and `UPGRADING.md` then say so. SDKs follow the API, and MCP tools are exempt. The QGIS plugin and other desktop clients live in their own repositories, so a search here won't show every caller.
 - **AI is optional.** Every workflow works with no AI provider configured. AI features stay off until an admin configures a provider, and they never hide provenance.
 - **Accessible and localized.** Every workflow works with a keyboard and assistive technology, in all five locales (en, es, fr, de, zh). Desktop layouts come first, then tablet, then phone.
 
@@ -61,19 +61,19 @@ Run focused tests while you work. Apply every matching row and record each comma
 
 | Changed | Run |
 |---|---|
-| `backend/` | the affected tests, `make backend-gates` (structural tests; no database needed, cases that want one are skipped), and `cd backend && uv run ruff check . && uv run ruff format --check .` |
+| `backend/` | the affected tests, `make backend-gates` (structural tests; no database needed; cases that want one skip without it), and `cd backend && uv run ruff check . && uv run ruff format --check .` |
 | Models or migrations | `make migrate`, then `make alembic-check` in this checkout's running `api` container; also `scripts/previous-release-compat.sh` (Docker and uv) when a migration drops, renames or tightens a column |
 | API routes, schemas or their docstrings | `make sdks`, then `cd frontend && npm run types:generate`. Stage the result, which the last two checks compare against, then run `make openapi-check`, `make sdks-check` and, in `frontend/`, `npm run types:check` |
 | `frontend/` | from `frontend/`: `npm run lint && npm run typecheck && npm run knip && npm run build:app && npm run test:coverage` (`npx tsc --noEmit` doesn't check this project) |
 | UI strings, or a backend `detail=` string | from `frontend/`: `npm run test:i18n`, `npm run check:i18n:changed`, `npm run check:i18n:toast-strings` and `npm run check:i18n:api-errors` |
-| A user flow | `make smoke` plus [the smoke groups for the area](.github/CONTRIBUTING.md#running-tests) against a running dev stack. PR checks skip `accessibility.spec.ts`, `keyboard-nav.spec.ts` and the STAC validator, which the merge queue requires |
-| `cli/` or `examples/manifests/` | `make cli-test` (needs the database) and, in `cli/`, `uv run --project ../backend ruff check .`. CI refuses a direct `httpx` or `requests` import |
+| A user flow | `make smoke` plus [the smoke groups for the area](.github/CONTRIBUTING.md#running-tests), such as `make smoke SMOKE=builder`, against a running dev stack. PR checks skip `accessibility.spec.ts`, `keyboard-nav.spec.ts` and the STAC validator, which the merge queue requires, so run the two specs when you change markup, focus or keyboard handling |
+| `cli/` or `examples/manifests/` | `make cli-test` (needs the database) and, in `cli/`, `uv run --project ../backend ruff check .`. Requests go through the SDK: CI refuses a module-level `httpx` or `requests` import in `geolens_cli/`, and either one as a dependency |
 | `mcp/`, or an API response an MCP tool reads | `make mcp-test`, and `make mcp-live-test` against a running stack |
 | Settings or env vars | `make env-doc-check` |
 | README or other public wording | `make public-surface-check` and `python3 scripts/check_docs_contract.py`; carry README changes into the four translations |
 | `scripts/` | the matching `scripts/tests/test-*.sh` |
 | Versions | `make bump VERSION=X.Y.Z` (never by hand) and `make version-check`; `scripts/previous-release-compat.sh` before tagging |
-| Documentation only | check links and commands, and `git diff --check`; for `UPGRADING.md`, `RUNBOOK.md` or `CHANGELOG.md` also `make env-doc-check` and `sh scripts/tests/test-upgrading-doc-consistency.sh` |
+| Documentation only | check links and commands, and `git diff --check`; for `UPGRADING.md` or `RUNBOOK.md` also `make env-doc-check` and `sh scripts/tests/test-upgrading-doc-consistency.sh`; for `CHANGELOG.md` that script and `make version-check` |
 
 If another migration merges before yours, renumber yours and point its `down_revision` at the new head. `make migrate` accepts two heads; CI's clean-database job fails on them.
 
@@ -89,7 +89,7 @@ make check-test-db
 
 For a focused frontend test, run `npx vitest run src/path/foo.test.ts` from `frontend/`. Direct commands such as `npx playwright test e2e/foo.spec.ts --project=chromium` need credentials in the environment and skip the Compose checks. To check the app by hand through the Playwright MCP, read `docs/agents/browser-smoke.md` first.
 
-Limits: 80% backend coverage and McCabe complexity 15. `per-file-ignores` in `backend/pyproject.toml` may only shrink. Module size caps in `test_layering.py` each carry a short current rationale; `_MODULE_LOC_CAPS` entries are exact. Every timer wait in a backend, CLI, MCP or `e2e/` test needs a `test-wait: <reason>` comment on its line or the line above. `make ai-evals` spends live provider tokens.
+Limits: 80% backend coverage and McCabe complexity 15. `per-file-ignores` in `backend/pyproject.toml` may only shrink. `_MODULE_LOC_CAPS` entries in `test_layering.py` hold exact line counts, each with a short current rationale; the other size caps there are ceilings. Every timer wait in a backend, CLI, MCP or `e2e/` test needs a `test-wait: <reason>` comment on its line or the line above. `make ai-evals` spends live provider tokens.
 
 ### Worktrees
 
@@ -109,9 +109,9 @@ Run `make check-stack` to see the test checkout and commit and check the live Co
 
 ## Security
 
-These rules apply to data access, writes, URL fetching, ingestion and credentials. `make backend-gates` runs their structural tests, which don't prove every path is safe: add behavioral tests too. The gates also hold rules not listed here; each test's docstring states its rule.
+These rules apply to data access, writes, URL fetching, ingestion and credentials. `make backend-gates` runs their structural tests, which don't prove every path is safe: add behavioral tests too. The gates also hold rules not listed here; each test file's docstring states its rule.
 
-Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) says, and keep its details out of public issues, PRs and commits until a maintainer publishes the fix.
+Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) says, and keep its details out of public issues, PRs and commits until a maintainer publishes the fix. A flaw that exists only in an open PR's own changes is an ordinary review finding: report it on that PR.
 
 **Rule 1 — Access control.** Every handler that fetches a `Dataset`, `Record`, `Map`, `Story`, `StoryAsset`, `RecordEmbedding` or `IngestJob` calls a guard sanctioned in `backend/tests/test_rule1_structural.py`. Dataset guards live in `backend/app/modules/catalog/authorization.py`:
 
@@ -121,7 +121,7 @@ Report a vulnerability privately, as [SECURITY.md](.github/SECURITY.md) says, an
 
 A supplied credential that doesn't resolve answers 401 and never falls back to anonymous access. `backend/tests/test_optional_auth_failure_mode_1518.py` pins the exceptions.
 
-**Rule 2 — SSRF and GDAL.** Check submitted URLs with `validate_url_for_ssrf`. An `httpx.AsyncClient` that follows redirects to a URL a user can influence comes from `make_safe_client()` in `backend/app/platform/security.py`, which checks every hop and pins its address; pass `credential_header` when forwarding a custom credential header. GDAL follows redirects itself and has no option to stop it (`GDAL_HTTP_FOLLOWLOCATION` does nothing), so its protection is structural:
+**Rule 2 — SSRF and GDAL.** Check submitted URLs with `validate_url_for_ssrf`. An `httpx.AsyncClient` that follows redirects comes from `make_safe_client()` in `backend/app/platform/security.py`, which checks every hop and pins its address (the internal Titiler client is the one exception); pass `credential_header` when forwarding a custom credential header. GDAL follows redirects itself and has no option to stop it (`GDAL_HTTP_FOLLOWLOCATION` does nothing), so its protection is structural:
 
 1. Read managed storage (`/vsis3/`, `/vsiaz/`, validated local keys). Never open a caller-controlled remote source in-process.
 2. A remote service import or preview runs GDAL inside `service_egress_proxy(...)` (`platform/egress_proxy.py`), with `origin=pinned_origin(...)` and the environment from `gdal_service_safe_env(egress)`. Leave the proxy variables and GDAL config file to that helper.
@@ -139,7 +139,7 @@ Also run `test_service_egress_proxy.py` and `test_gdal_driver_clamp_1846.py` (ne
 - GET and HEAD requests read one snapshot and can't commit (`core/db/read_snapshot.py`). Mark a read-only POST with `snapshot_read`, and use `side_session` when a read has to write. `test_read_snapshot_structural.py` lists the exceptions.
 - Cached tiles and signed URLs go stale unless the write says so: `record_live_data_write` for a live table, `bump_tile_cache_version_on` for anything else a tile shows, and a `bump_publication_version*` helper for who may read the dataset. Tests pin the existing calls, but none catches a new write that omits one.
 
-**CodeQL.** Suppress `py/sql-injection` only where the dynamic identifier is validated, with `# codeql[py/sql-injection]` alone on the line directly above the `text()` call. `backend/tests/test_codeql_qtable_suppressions.py` checks the markers.
+**CodeQL.** Suppress `py/sql-injection` only where the dynamic identifier is validated, with `# codeql[py/sql-injection]` alone on the line directly above the `text()` call. `backend/tests/test_codeql_qtable_suppressions.py` checks the markers, the suppression query and the workflow.
 
 ## Code Review Rules
 
@@ -147,9 +147,9 @@ Reviewers, human or bot, treat these as P1:
 
 - A violation of Rules 1 to 4, a new outbound call without an opt-in (admin setting or explicit user action) and an `EGRESS.md` row, or a wider default CSP.
 - An open feature moved behind an edition, license or availability check, or a gated standards endpoint.
-- A breaking change to a public contract with no deprecation period, unless the PR and `UPGRADING.md` state the exception under Product.
+- A breaking change to a public contract with no deprecation period, unless it fixes a security problem or wrong results, the old form can't be kept safely, and the PR and `UPGRADING.md` say so.
 - A migration that can lose existing data.
-- A migration whose `upgrade()` drops or renames a column or table, or narrows a column (type, `NOT NULL`, a tighter check), that the previous release reads. The previous release keeps running during a rolling upgrade: keep the old form for one release and drop it in a later minor, unless `UPGRADING.md` says which service to stop first.
+- A migration whose `upgrade()` drops or renames a column or table, or narrows a column (type, `NOT NULL`, a tighter check), that the previous release reads. The previous release keeps running during a rolling upgrade: keep the old form for one release and drop it in a later minor, unless the PR's own `UPGRADING.md` step says which service to stop first.
 - A regression test that would still pass with the fix removed.
 - A user-facing string missing from any of the five locales.
 - Third-party material that misses a rule in its section: an unnamed source, a license those rules don't allow, a missing notice, an unpinned image or action, or a new vendor product, account or secret in the code, tests or CI.
