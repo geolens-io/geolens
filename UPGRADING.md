@@ -408,95 +408,16 @@ confirm the recovery point with your provider. Run the
 Read the section of every release after the one you run, up to the one you
 install. The newest comes first.
 
-### Upgrading to 1.38.1
-
-1.38.1 has no migration. It fixes a security problem in CQL2 filters, so
-upgrade soon if people outside your organization can reach your instance. Two
-changes can affect your own scripts: some
-[CQL2 filters](#check-scripts-that-send-cql2-filters) now get a `400`, and
-[read requests stop after 60 seconds](#read-requests-stop-after-60-seconds).
-
-#### Check scripts that send CQL2 filters
-
-Maps, dashboards, saved searches and the filters the web app sends need no
-change, apart from one case with clustered layers described below the table.
-Check your own scripts, links and other clients that send a `filter`
-to `/search/datasets/`, `/collections/{id}/items`, `/datasets/{id}/rows/`, the
-aggregate route, cluster tiles or an analysis. These now get a `400`:
-
-| Filter | What to send |
-|---|---|
-| CQL2 JSON with a `timestamp` that isn't a full date or a date and time: a year or month alone, a one-digit month, day or hour, a week date, a date with `Z` or an offset but no time, slashes, a month name, `today`, a zone name such as `UTC`, a count of seconds or milliseconds, or extra spaces around or inside the value | `2026-05-01` or `2026-05-01T12:00:00Z`. After a time, an offset such as `+02:00` also works. Work out relative dates in your script. |
-| The same forms in a CQL2 JSON `interval` on the catalog | Two ends, each a date, a date and time, or a duration such as `P1D` |
-| A month above 12 in a timestamp, which used to be read as the day | Year, month, day |
-| Arithmetic on the catalog with text, a date or a timestamp written in the filter, or with a name that isn't a catalog property | Numbers and catalog properties. Compare a text or date property with the value directly. |
-| A comparison used as a value on the catalog, such as comparing its result with `true` | The comparison on its own, or `NOT` in front of it |
-| A catalog filter that tests the geometry more than 20 times | One test against a multi-part geometry, or several requests |
-| CQL2 text with a geometry collection nested more than five levels deep | Fewer levels, or a multi-part geometry |
-| CQL2 JSON with a `GeometryCollection` that has a `bbox` member, which used to be answered from the box alone | One geometry, or the collection in CQL2 text |
-| CQL2 JSON with a `bbox` whose members aren't numbers, such as `["1","2","3","4"]` | Four numbers, or six for a 3D box |
-| A filter nested more than 50 levels deep, which a sum of more than about 50 terms also is | Fewer levels. A run of `AND`s or `OR`s counts as one. |
-| CQL2 text with a string that ends in a single backslash | CQL2 JSON for that value |
-
-Year, month and plain-language timestamps could select the wrong rows before,
-because the missing parts were filled in from the current date. Check the
-results of a script that used them.
-
-One kind of map layer can be affected: a clustered layer with more than 5,000
-points and a saved filter on a timestamp column that isn't in the dataset's
-column list, such as a column added in SQL after the table was registered. The
-web app sends that filter's value as written, so a partial date such as `2024`
-or `2024-03` now gets a `400` and the layer doesn't draw. Edit the layer's
-filter and write a date and time, such as `2024-03-01 00:00:00`. Then refresh
-the dataset to add the column to its list.
-
-CQL2 text that puts an `OR` before an `AND` without parentheses is still
-accepted and can return different rows. See the
-[changelog](CHANGELOG.md#1381---2027-01-02).
-
-Let running and queued analyses finish before you upgrade. One that a script
-queued with a timestamp or a geometry collection from the table fails with a
-message such as "The source layer's filter can't be applied", which can also
-name the mask or join layer; queue it again with the new form.
+### Upgrading to releases after 1.38.1
 
 If you registered foreign tables, views that call functions with restricted
 access, or views whose rows depend on `current_user`,
 [prepare them for `geolens_reader`](#exports-read-as-geolens_reader) before
 upgrading.
 
-Each database query of a read request also stops after 60 seconds now, where
-signed-in callers and API keys had 300: see
-[the read timeout](#read-requests-stop-after-60-seconds) if your users or scripts
-run long queries.
-
-#### Read requests stop after 60 seconds
-
-From 1.38.1, each database query of a read request stops after 60
-seconds and the request answers 503 with `code: "query_timeout"`. Before,
-signed-in callers and API keys had 300 seconds. Writes, map tiles and the
-dataset, user CSV and audit log exports keep the limits they had.
-
-To restore the old limit, set `DB_READ_TIMEOUT_SECONDS=0` in `.env` and recreate
-the API container. Reads then follow `DB_STATEMENT_TIMEOUT_SECONDS` again. To
-allow a different time, set `DB_READ_TIMEOUT_SECONDS` to that number of seconds,
-up to the value of `DB_STATEMENT_TIMEOUT_SECONDS`. If you raised
-`DB_ANONYMOUS_READ_TIMEOUT_SECONDS` above 60, raise this setting too, because the
-shorter one applies.
-
-If you turned `DB_STATEMENT_TIMEOUT_SECONDS` off and rely on a limit set on the
-database role, set `DB_READ_TIMEOUT_SECONDS=0` too, because the read limit
-replaces the role's.
-
-Listing a column's values and computing its statistics both read the whole table,
-so either can time out on a very large one. Categorical styling needs the values,
-and graduated styling needs the statistics.
-
-If a script sends a read again after any 503, make it stop on `query_timeout`:
-the same request would time out again.
-
 #### Exports read as geolens_reader
 
-On a single-tenant server, releases after 1.38.0 read the table behind a dataset
+On a single-tenant server, releases after 1.38.1 read the table behind a dataset
 export as `geolens_reader` instead of the application's database login. Every
 install has this role, and GeoLens grants it each table it creates or registers.
 Three kinds of registered dataset can need a step from you, best done before you
@@ -682,6 +603,82 @@ columns are the same.
 On a single-tenant server behind PgBouncer in transaction mode, every format but
 GeoParquet needs PgBouncer 1.20 or later. Behind RDS Proxy, which may refuse the
 startup option they send, those formats aren't covered.
+
+### Upgrading to 1.38.1
+
+1.38.1 has no migration. It fixes a security problem in CQL2 filters, so
+upgrade soon if people outside your organization can reach your instance. Two
+changes can affect your own scripts: some
+[CQL2 filters](#check-scripts-that-send-cql2-filters) now get a `400`, and
+[read requests stop after 60 seconds](#read-requests-stop-after-60-seconds).
+
+#### Check scripts that send CQL2 filters
+
+Maps, dashboards, saved searches and the filters the web app sends need no
+change, apart from one case with clustered layers described below the table.
+Check your own scripts, links and other clients that send a `filter`
+to `/search/datasets/`, `/collections/{id}/items`, `/datasets/{id}/rows/`, the
+aggregate route, cluster tiles or an analysis. These now get a `400`:
+
+| Filter | What to send |
+|---|---|
+| CQL2 JSON with a `timestamp` that isn't a full date or a date and time: a year or month alone, a one-digit month, day or hour, a week date, a date with `Z` or an offset but no time, slashes, a month name, `today`, a zone name such as `UTC`, a count of seconds or milliseconds, or extra spaces around or inside the value | `2026-05-01` or `2026-05-01T12:00:00Z`. After a time, an offset such as `+02:00` also works. Work out relative dates in your script. |
+| The same forms in a CQL2 JSON `interval` on the catalog | Two ends, each a date, a date and time, or a duration such as `P1D` |
+| A month above 12 in a timestamp, which used to be read as the day | Year, month, day |
+| Arithmetic on the catalog with text, a date or a timestamp written in the filter, or with a name that isn't a catalog property | Numbers and catalog properties. Compare a text or date property with the value directly. |
+| A comparison used as a value on the catalog, such as comparing its result with `true` | The comparison on its own, or `NOT` in front of it |
+| A catalog filter that tests the geometry more than 20 times | One test against a multi-part geometry, or several requests |
+| CQL2 text with a geometry collection nested more than five levels deep | Fewer levels, or a multi-part geometry |
+| CQL2 JSON with a `GeometryCollection` that has a `bbox` member, which used to be answered from the box alone | One geometry, or the collection in CQL2 text |
+| CQL2 JSON with a `bbox` whose members aren't numbers, such as `["1","2","3","4"]` | Four numbers, or six for a 3D box |
+| A filter nested more than 50 levels deep, which a sum of more than about 50 terms also is | Fewer levels. A run of `AND`s or `OR`s counts as one. |
+| CQL2 text with a string that ends in a single backslash | CQL2 JSON for that value |
+
+Year, month and plain-language timestamps could select the wrong rows before,
+because the missing parts were filled in from the current date. Check the
+results of a script that used them.
+
+One kind of map layer can be affected: a clustered layer with more than 5,000
+points and a saved filter on a timestamp column that isn't in the dataset's
+column list, such as a column added in SQL after the table was registered. The
+web app sends that filter's value as written, so a partial date such as `2024`
+or `2024-03` now gets a `400` and the layer doesn't draw. Edit the layer's
+filter and write a date and time, such as `2024-03-01 00:00:00`. Then refresh
+the dataset to add the column to its list.
+
+CQL2 text that puts an `OR` before an `AND` without parentheses is still
+accepted and can return different rows. See the
+[changelog](CHANGELOG.md#1381---2027-01-02).
+
+Let running and queued analyses finish before you upgrade. One that a script
+queued with a timestamp or a geometry collection from the table fails with a
+message such as "The source layer's filter can't be applied", which can also
+name the mask or join layer; queue it again with the new form.
+
+#### Read requests stop after 60 seconds
+
+From 1.38.1, each database query of a read request stops after 60
+seconds and the request answers 503 with `code: "query_timeout"`. Before,
+signed-in callers and API keys had 300 seconds. Writes, map tiles and the
+dataset, user CSV and audit log exports keep the limits they had.
+
+To restore the old limit, set `DB_READ_TIMEOUT_SECONDS=0` in `.env` and recreate
+the API container. Reads then follow `DB_STATEMENT_TIMEOUT_SECONDS` again. To
+allow a different time, set `DB_READ_TIMEOUT_SECONDS` to that number of seconds,
+up to the value of `DB_STATEMENT_TIMEOUT_SECONDS`. If you raised
+`DB_ANONYMOUS_READ_TIMEOUT_SECONDS` above 60, raise this setting too, because the
+shorter one applies.
+
+If you turned `DB_STATEMENT_TIMEOUT_SECONDS` off and rely on a limit set on the
+database role, set `DB_READ_TIMEOUT_SECONDS=0` too, because the read limit
+replaces the role's.
+
+Listing a column's values and computing its statistics both read the whole table,
+so either can time out on a very large one. Categorical styling needs the values,
+and graduated styling needs the statistics.
+
+If a script sends a read again after any 503, make it stop on `query_timeout`:
+the same request would time out again.
 
 ### Upgrading to 1.38
 

@@ -7,6 +7,27 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Security
+
+- On a single-tenant server, dataset exports now read their table as
+  `geolens_reader`, the read-only role map tiles already use, instead of the
+  application's database login. This covers every format, and the checks that a
+  GET or HEAD runs when no cached file answers it. The `where` filter language
+  stays the main control. When the login can't switch to the role, the role
+  has no `SELECT` on the table or row-level security applies to it there,
+  GeoLens logs the warning `export_reader_unavailable` and exports as the
+  login, as before. A KML or KMZ export does the same when the role can't create
+  temporary views. Three kinds of registered dataset can need a step from you.
+  A foreign table needs a user mapping that `geolens_reader` can use, and a view
+  that calls functions with restricted access needs `EXECUTE` on them for the
+  role; until then their exports fail. A view whose rows depend on `current_user`
+  has to admit `geolens_reader`; until then its exports succeed with no warning,
+  but can hold fewer rows, other rows or none. See
+  [Upgrading](UPGRADING.md#exports-read-as-geolens_reader). GeoPackage,
+  FlatGeobuf and GeoJSON exports of some datasets imported before 1.23 no
+  longer carry GDAL's stored layer metadata. Exports in `multi_tenant` mode, and
+  workspace exports, keep the roles they had.
+
 ### Changed
 
 - A map's manifest key is now unique per tenant instead of per server. An
@@ -14,6 +35,12 @@ and releases use semantic versioning.
   new map whose key another map takes while it is being published now answers
   `A050` ("This map key is already in use.") instead of `A099`, which said to
   try again.
+
+### Fixed
+
+- On a single-tenant server behind PgBouncer 1.20 or later in transaction mode,
+  dataset exports now work in every format. Before, PgBouncer refused the
+  statement timeout that all formats but GeoParquet sent as a connection option.
 
 ## [1.38.1] - 2027-01-02
 
@@ -84,30 +111,6 @@ CQL2 filters that 1.38.0 accepted get a `400`. See
 - A quality score query that times out no longer counts as 100. Its component is
   stored as null and the other components share its weight, as for table
   datasets. Refresh the score to compute it again under the longer limit.
-- On a single-tenant server behind PgBouncer 1.20 or later in transaction mode,
-  dataset exports now work in every format. Before, PgBouncer refused the
-  statement timeout that all formats but GeoParquet sent as a connection option.
-
-### Security
-
-- On a single-tenant server, dataset exports now read their table as
-  `geolens_reader`, the read-only role map tiles already use, instead of the
-  application's database login. This covers every format, and the checks that a
-  GET or HEAD runs when no cached file answers it. The `where` filter language
-  stays the main control. When the login can't switch to the role, the role
-  has no `SELECT` on the table or row-level security applies to it there,
-  GeoLens logs the warning `export_reader_unavailable` and exports as the
-  login, as before. A KML or KMZ export does the same when the role can't create
-  temporary views. Three kinds of registered dataset can need a step from you.
-  A foreign table needs a user mapping that `geolens_reader` can use, and a view
-  that calls functions with restricted access needs `EXECUTE` on them for the
-  role; until then their exports fail. A view whose rows depend on `current_user`
-  has to admit `geolens_reader`; until then its exports succeed with no warning,
-  but can hold fewer rows, other rows or none. See
-  [Upgrading](UPGRADING.md#exports-read-as-geolens_reader). GeoPackage,
-  FlatGeobuf and GeoJSON exports of some datasets imported before 1.23 no
-  longer carry GDAL's stored layer metadata. Exports in `multi_tenant` mode, and
-  workspace exports, keep the roles they had.
 
 - **The publishing reference now covers RustGIS.** In `publish_loss_kinds.json` and the CLI
   copy, `used_by` now names RustGIS for all 12 types of loss it can report, including a
