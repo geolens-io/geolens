@@ -25,7 +25,7 @@ from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import DBAPIError
 
-from app.core.db.pg_ranges import check_pg_value_range
+from app.core.db.pg_ranges import INT8_MAX, check_pg_value_range
 from app.core.db.sqlstate import (
     GEOMETRY_FAULT_SQLSTATE,
     is_caller_type_fault,
@@ -351,10 +351,18 @@ def _operand_error(node: Any) -> str | None:
         isinstance(operand, predicates) for operand in operands
     ):
         return "a predicate can't be used as a value"
-    if isinstance(node, pgf_ast.Arithmetic) and not all(
-        isinstance(operand, (pgf_ast.Node, int, float)) for operand in operands
-    ):
-        return "arithmetic takes numbers"
+    if isinstance(node, pgf_ast.Arithmetic):
+        for operand in operands:
+            if not isinstance(operand, (pgf_ast.Node, int, float)):
+                return "arithmetic takes numbers"
+            # Python multiplies literals exactly, to more digits than a bind can hold.
+            if isinstance(operand, int) and abs(operand) > INT8_MAX:
+                return "a number in arithmetic is out of range"
+            if (
+                isinstance(operand, pgf_ast.Attribute)
+                and operand.name not in FIELD_MAPPING
+            ):
+                return f"unknown property {operand.name!r} in arithmetic"
     if isinstance(node, pgf_ast.Like):
         pattern = node.pattern
         parts = (
@@ -368,12 +376,13 @@ def _operand_error(node: Any) -> str | None:
 def _refuse_misplaced_operands(root: Any) -> None:
     """Raise ValueError where an operand is of a kind CQL2 doesn't allow there.
 
-    The evaluator would take it anyway: it computes literal arithmetic in Python
-    and copies an operand of BETWEEN into both of its comparisons. NOT, AND and
-    OR take a predicate or a boolean literal; no queryable here is boolean, so a
-    property there only fails later, as a type error from PostgreSQL. Of the
-    other nodes, only IS NULL takes a predicate. Iterative, like the other walks
-    over a filter near the length cap.
+    The evaluator would take it anyway: it computes literal arithmetic in Python,
+    reads an unknown property as a string holding its name, and copies an operand
+    of BETWEEN into both of its comparisons. NOT, AND and OR take a predicate or a
+    boolean literal; no queryable here is boolean, so a property there only fails
+    later, as a type error from PostgreSQL. Of the other nodes, only IS NULL takes
+    a predicate. Iterative, like the other walks over a filter near the length
+    cap.
     """
     from pygeofilter import ast as pgf_ast
 
@@ -987,6 +996,8 @@ def _normalize_cql2_json(node):
       with a natural-language date library, whose cost grows steeply with the
       length of the string. The spec defines ISO 8601 values, read here.
     """
+    from pygeofilter.values import Geometry
+
     if isinstance(node, list):
         return [_normalize_cql2_json(n) for n in node]
     if not isinstance(node, dict):
@@ -994,9 +1005,10 @@ def _normalize_cql2_json(node):
     if "type" in node and "coordinates" in node:
         # A GeoJSON geometry may carry the optional
         # ``bbox`` member; it is metadata, not a BBox literal — rewriting it
-        # would silently replace the shape with its bounding rectangle. Same
-        # precedence as pygeofilter's own walker (geometry before bbox).
-        return node
+        # would silently replace the shape with its bounding rectangle. Wrapped
+        # here, because the parser would read a plain dict's ``filter`` member, or
+        # a function's arguments, without the rewriting below.
+        return Geometry(node)
     bbox = node.get("bbox")
     if (
         isinstance(bbox, list)

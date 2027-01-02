@@ -212,6 +212,9 @@ _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
     [
         ("cql2-text", "ENVELOPE(1 2 3 4) - srid = 1", "arithmetic takes numbers"),
         ("cql2-text", "'a' * 2 = 'aa'", "arithmetic takes numbers"),
+        ("cql2-text", f"srid = {'9' * 4_000} * {'9' * 4_000}", "out of range"),
+        ("cql2-text", "foo * 2 = 1", "unknown property 'foo' in arithmetic"),
+        ("cql2-text", "srid + 1 = 2 - foo", "unknown property 'foo' in arithmetic"),
         ("cql2-text", "SRID=4326;POINT(1 2) LIKE title", "must be a string"),
         ("cql2-text", "title * 2 = 1", "not evaluable"),
         ("cql2-text", "srid = title", "not evaluable"),
@@ -250,6 +253,12 @@ _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
             "Invalid isoformat string",
         ),
         (
+            "cql2-json",
+            '{"op":"t_after","args":[{"property":"updated"},'
+            '{"type":0,"coordinates":0,"filter":{"timestamp":"2 days ago"}}]}',
+            "is not a date or timestamp",
+        ),
+        (
             "cql2-text",
             " OR ".join(["geometry IS NULL"] * (MAX_GEOMETRY_TESTS + 1)),
             "at most 20 times",
@@ -281,6 +290,17 @@ def _at_the_limits() -> dict[str, tuple[str, str]]:
         expr = {"op": "=", "args": [updated, {"timestamp": value}]}
         return "cql2-json", json.dumps(expr)
 
+    def wrapped(members: dict) -> tuple[str, str]:
+        geometry = {"type": 0, "coordinates": 0, **members}
+        return "cql2-json", json.dumps({"op": "=", "args": [updated, geometry]})
+
+    function = {
+        "type": 0,
+        "coordinates": 0,
+        "name": "lower",
+        "arguments": [{"timestamp": "1 " * 4_800}],
+    }
+
     return {
         "between": nested(lambda e: {"op": "between", "args": [e, srid, srid]}, srid),
         "during": nested(lambda e: {"op": "t_during", "args": [e, year]}, updated),
@@ -292,6 +312,13 @@ def _at_the_limits() -> dict[str, tuple[str, str]]:
                 {"op": "t_during", "args": [updated, {"interval": "1" * 9_000}]}
             ),
         ),
+        "wrapped_timestamp": wrapped({"filter": {"timestamp": "1 " * 4_800}}),
+        "function_timestamp": (
+            "cql2-json",
+            json.dumps({"op": "=", "args": [{"function": function}, 1]}),
+        ),
+        "string_arithmetic": ("cql2-text", " OR ".join(["'a' * 100000000 = 1"] * 400)),
+        "unknown_arithmetic": ("cql2-text", " OR ".join(["foo * 100000000 = 1"] * 400)),
         "geometry": ("cql2-text", " OR ".join(["geometry IS NULL"] * 490)),
         "text_timestamps": (
             "cql2-text",

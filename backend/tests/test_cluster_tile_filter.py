@@ -11,8 +11,10 @@ from app.core.config import settings
 from app.modules.catalog.datasets.domain.models import Dataset, Record
 from app.processing.tiles.cluster_filter import validated_digest
 from app.processing.tiles.router import _cluster_cache_table_key
+from app.standards.ogc.filtering import MAX_FILTER_DEPTH
 
 from tests.factories import get_user_id
+from tests.test_cql2_malformed_input import cpu_budget  # noqa: F401
 from tests.test_tile_mixed_case_columns import _keys_and_strings
 
 pytest_plugins = ["tests.test_tiles"]
@@ -368,3 +370,40 @@ async def test_plain_string_dates_are_typed_by_the_server(
     client, cluster_table, flt, expected
 ):
     assert await _cluster_count(client, cluster_table, flt) == expected
+
+
+async def test_nested_comparisons_with_the_column_last_are_answered_promptly(
+    client,
+    cluster_table,
+    cpu_budget,  # noqa: F811
+):
+    nested = 1
+    for _ in range(MAX_FILTER_DEPTH - 1):
+        nested = {"op": "=", "args": [nested, {"property": "name"}]}
+
+    resp = await client.get(
+        f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf",
+        params={"filter": json.dumps(nested, separators=(",", ":"))},
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert "nested expressions are not supported" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    "flt",
+    [
+        '{"op":"=","args":[{"property":[1]},"a"]}',
+        '{"op":"=","args":["a",{"property":{"a":1}}]}',
+        '{"op":"s_intersects","args":[{"property":"name"},{"type":"Point","coordinates":'
+        + "[" * 1_900
+        + "]" * 1_900
+        + "}]}",
+    ],
+)
+async def test_a_filter_the_walks_cant_read_is_a_400(client, cluster_table, flt):
+    resp = await client.get(
+        f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf", params={"filter": flt}
+    )
+
+    assert resp.status_code == 400, resp.text
