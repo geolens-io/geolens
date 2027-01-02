@@ -159,7 +159,7 @@ v6, Tailwind, and shadcn/ui primitives in `components/ui/`.
 
 ## Gotchas worth knowing early
 
-- **Migrations use `heads` (plural):** `alembic upgrade heads` — the chain can carry multiple heads. Baseline is squashed (`0001_baseline` + `0002_procrastinate`).
+- **Migrations use `heads` (plural):** `alembic upgrade heads`, because an installed overlay adds its own head. This repository keeps one. Baseline is squashed (`0001_baseline` + `0002_procrastinate`).
 - **Trailing slashes matter:** the app runs with `redirect_slashes=False`; some routes 404 on a trailing slash.
 - **Don't import split service internals across domains** — go through the domain facade (enforced by `test_layering.py`).
 - **Locale parity is a CI gate** — a new `t()` key needs all 5 locale files, not just a `defaultValue`.
