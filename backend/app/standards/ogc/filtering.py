@@ -1052,7 +1052,8 @@ _TIMESTAMP_RE = re.compile(
 def _read_timestamp(value: str) -> datetime:
     if not _TIMESTAMP_RE.fullmatch(value):
         raise ValueError("a timestamp must be a full date, or a date and time")
-    return read_timestamp(value.upper())
+    # fromisoformat refuses a space before the offset after a short fraction.
+    return read_timestamp(re.sub(" (?=[Z+-])", "", value.upper()))
 
 
 def _json_interval(ends: Any) -> Any:

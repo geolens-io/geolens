@@ -5,9 +5,11 @@ import random
 import signal
 import sys
 import time
+from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from sqlalchemy.exc import InternalError
 
 from app.modules.catalog.datasets.domain.models import Dataset
@@ -289,6 +291,16 @@ _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
             "month must be in 1..12",
         ),
         (
+            "cql2-json",
+            '{"op":"t_after","args":[{"property":"updated"},{"timestamp":"2020-01-01T00:00:00.5  +02:00"}]}',
+            "a full date, or a date and time",
+        ),
+        (
+            "cql2-json",
+            '{"op":"t_after","args":[{"property":"updated"},{"timestamp":"2020-01-01 +02:00"}]}',
+            "a full date, or a date and time",
+        ),
+        (
             "cql2-text",
             "updated = TIMESTAMP('2020-01-01T00:00:00+25:00')",
             "offset must be under 24 hours",
@@ -496,6 +508,61 @@ async def test_a_geometry_crs_is_an_epsg_code(
         )
         assert resp.status_code == status, resp.text
     assert "EPSG" in resp.json()["detail"]
+
+
+# The fraction a caller sends, and the microseconds it means.
+_FRACTIONS = {
+    "5": 500_000,
+    "123": 123_000,
+    "12345": 123_450,
+    "123456": 123_456,
+    "987654321": 987_654,
+}
+
+
+def _fraction_stamps(fraction: str) -> list[str]:
+    """12:34:56 UTC with *fraction*, with and without a space before the offset."""
+    return [
+        f"2021-06-15 {hour}:34:56.{fraction}{gap}{offset}"
+        for hour, offset in (("14", "+02:00"), ("12", "+0000"), ("12", "Z"))
+        for gap in ("", " ")
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fraction", _FRACTIONS)
+async def test_a_fraction_before_the_offset_reads_as_the_same_instant(
+    client: AsyncClient,
+    filter_dataset: Dataset,  # noqa: F811
+    test_db_session,
+    fraction: str,
+):
+    instant = datetime(2021, 6, 15, 12, 34, 56, _FRACTIONS[fraction], UTC)
+    table = f"data.{filter_dataset.table_name}"
+    for statement, value in (
+        # ``built`` has no time zone and holds UTC.
+        (
+            f"UPDATE {table} SET built = :value WHERE name = 'Beta'",
+            instant.replace(tzinfo=None),
+        ),
+        (
+            f"UPDATE catalog.records SET created_at = :value "
+            f"WHERE id = '{filter_dataset.record_id}'",
+            instant,
+        ),
+    ):
+        await test_db_session.execute(text(statement), {"value": value})
+    await test_db_session.commit()
+
+    for stamp in _fraction_stamps(fraction):
+        for route, url in _routes(filter_dataset).items():
+            name = "built" if route == "features" else "created"
+            expr = {"op": "=", "args": [{"property": name}, {"timestamp": stamp}]}
+            resp = await client.get(
+                url, params={"filter-lang": "cql2-json", "filter": json.dumps(expr)}
+            )
+            assert resp.status_code == 200, (route, stamp, resp.text)
+            assert resp.json()["numberMatched"] == 1, (route, stamp)
 
 
 _BAD_BBOXES = {

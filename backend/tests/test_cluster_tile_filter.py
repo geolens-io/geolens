@@ -3,6 +3,7 @@
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
@@ -17,8 +18,10 @@ from tests.factories import get_user_id
 from tests.test_cql2_malformed_input import (  # noqa: F401
     _BAD_BBOXES,
     _BUDGET_S,
+    _FRACTIONS,
     _at_the_limits,
     _bbox_filters,
+    _fraction_stamps,
     cpu_budget,
 )
 from tests.test_tile_mixed_case_columns import _keys_and_strings
@@ -381,6 +384,22 @@ async def test_plain_string_dates_are_typed_by_the_server(
     client, cluster_table, flt, expected
 ):
     assert await _cluster_count(client, cluster_table, flt) == expected
+
+
+@pytest.mark.parametrize("fraction", _FRACTIONS)
+async def test_a_fraction_before_the_offset_reads_as_the_same_instant(
+    client, cluster_table, test_db_session, fraction
+):
+    await test_db_session.execute(
+        text(f"UPDATE data.{cluster_table} SET ts = :instant WHERE name = 'a'"),
+        {"instant": datetime(2021, 6, 15, 12, 34, 56, _FRACTIONS[fraction], UTC)},
+    )
+    await test_db_session.commit()
+
+    for stamp in _fraction_stamps(fraction):
+        for literal in (stamp, {"timestamp": stamp}):
+            flt = _cmp("=", "ts", literal)
+            assert await _cluster_count(client, cluster_table, flt) == "3", literal
 
 
 # The cluster route takes CQL2 JSON of at most 4,096 characters.
