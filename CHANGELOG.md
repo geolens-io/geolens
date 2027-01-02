@@ -48,6 +48,9 @@ and releases use semantic versioning.
   gets a `400` from a dataset's table rows. An aggregate with a `bbox`, and an
   analysis that is being saved or reads a mask layer, now answer `422`. They
   answered `500` before. The message says the filter's geometry is invalid.
+- A filtered cluster tile no longer leaves its database statement prepared on
+  the tile connection. Each new filter kept one there, up to 100 on a
+  connection.
 
 ## [1.38.1] - 2027-01-02
 
@@ -65,9 +68,10 @@ CQL2 filters that 1.38.0 accepted get a `400`. See
   could use enough processor time or memory to make the API unavailable. The
   catalog routes take filters without a sign-in. This affects 1.2.0 to
   1.38.0. The server now checks a filter before it builds a query, limits what
-  one filter can ask for, and no longer keeps each filter's statement in
-  memory. Many filtered requests can still load the server, so keep a request
-  limit in front of a public instance.
+  one filter can ask for, and no longer keeps each filter's statement in the
+  API's statement cache. Clustered map tiles still keep up to 100 recent
+  statements on each tile connection. Many filtered requests can still load the
+  server, so keep a request limit in front of a public instance.
 
 ### Changed
 
