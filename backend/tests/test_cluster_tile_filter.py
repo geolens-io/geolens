@@ -15,8 +15,10 @@ from app.processing.tiles.router import _cluster_cache_table_key
 
 from tests.factories import get_user_id
 from tests.test_cql2_malformed_input import (  # noqa: F401
+    _BAD_BBOXES,
     _BUDGET_S,
     _at_the_limits,
+    _bbox_filters,
     cpu_budget,
 )
 from tests.test_tile_mixed_case_columns import _keys_and_strings
@@ -341,6 +343,11 @@ async def test_the_route_keys_filtered_tiles_apart_from_unfiltered(
         (_cmp("<", "ts", "2003-06-01"), "3"),
         (_cmp("<", "ts", "2003-06-01T00:00:00Z"), "3"),
         (_cmp("<", "ts", "2001-01-01 06:30:00"), None),
+        (_cmp("<", "ts", "2003-06-01t00:00:00z"), "3"),
+        (_cmp("<=", "ts", "2003-01-01T02:00:00+02:00"), "3"),
+        (_cmp("<=", "ts", "2003-01-01T02:00:00 +02:00"), "3"),
+        (_cmp("<=", "ts", "2003-01-01 02:00:00 +0300"), "2"),
+        (_cmp("<=", "ts", "2003-01-01 00:00:00 Z"), "3"),
         (
             {
                 "op": "<",
@@ -399,6 +406,16 @@ async def test_a_filter_at_the_limits_is_answered_promptly(
 
     assert resp.status_code == 400, resp.text
     assert time.process_time() - started < _BUDGET_S
+
+
+@pytest.mark.parametrize("bbox", _BAD_BBOXES)
+async def test_a_bbox_that_isnt_finite_numbers_is_a_400(client, cluster_table, bbox):
+    for expr in _bbox_filters(_BAD_BBOXES[bbox]).values():
+        resp = await client.get(
+            f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf", params={"filter": expr}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "a bbox takes four or six finite numbers" in resp.text
 
 
 @pytest.mark.parametrize(

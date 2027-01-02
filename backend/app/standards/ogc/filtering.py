@@ -34,7 +34,7 @@ from app.core.db.sqlstate import (
     sqlstate,
 )
 from app.modules.catalog.datasets.domain.models import Dataset, Record
-from app.standards.ogc.cql2_text import STRING_LITERAL
+from app.standards.ogc.cql2_text import STRING_LITERAL, read_timestamp
 from app.standards.ogc.cql2_text import parse as parse_cql2_text
 from app.standards.ogc.utils import build_url
 from app.modules.catalog.search.schemas import OGCRecordResponse
@@ -1044,7 +1044,7 @@ def _bbox_geometry(minx, miny, maxx, maxy) -> dict:
 # between the date and the time, so a count of milliseconds reads as a date.
 _TIMESTAMP_RE = re.compile(
     r"\d{4}-\d{2}-\d{2}"
-    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:Z|[+-]\d{2}(?::?\d{2})?)?)?",
+    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?: ?(?:Z|[+-]\d{2}(?::?\d{2})?))?)?",
     re.ASCII | re.IGNORECASE,
 )
 
@@ -1052,7 +1052,7 @@ _TIMESTAMP_RE = re.compile(
 def _read_timestamp(value: str) -> datetime:
     if not _TIMESTAMP_RE.fullmatch(value):
         raise ValueError("a timestamp must be a full date, or a date and time")
-    return datetime.fromisoformat(value.upper())
+    return read_timestamp(value.upper())
 
 
 def _json_interval(ends: Any) -> Any:
@@ -1101,12 +1101,16 @@ def _normalize_cql2_json(node):
         # here, because the parser would read a plain dict's ``filter`` member, or
         # a function's arguments, without the rewriting below.
         return Geometry(node)
-    bbox = node.get("bbox")
-    if (
-        isinstance(bbox, list)
-        and len(bbox) in (4, 6)
-        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox)
-    ):
+    if node.get("type") == "GeometryCollection":
+        raise ValueError("a geometry collection can only be written in CQL2 text")
+    if "bbox" in node:
+        bbox = node["bbox"]
+        if not (
+            isinstance(bbox, list)
+            and len(bbox) in (4, 6)
+            and all(_is_finite_number(v) and not isinstance(v, bool) for v in bbox)
+        ):
+            raise ValueError("a bbox takes four or six finite numbers")
         if len(bbox) == 6:  # 3D bbox: Z bounds are ignored, like parse_bbox
             bbox = [bbox[0], bbox[1], bbox[3], bbox[4]]
         return _bbox_geometry(*bbox)

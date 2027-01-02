@@ -81,8 +81,8 @@ def _typed_literal(value: Any, pg_type: str) -> Any:
         return value
     if pg_type == "date":
         return {"date": value} if _DATE.fullmatch(value) else value
-    stamp = value.strip().replace(" ", "T", 1)
-    if "T" not in stamp.upper():
+    stamp = value.strip()
+    if _DATE.fullmatch(stamp):
         stamp += "T00:00:00"
     if pg_type == "timestamp with time zone" and not _OFFSET.search(stamp):
         stamp += "Z"

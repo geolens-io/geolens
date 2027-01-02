@@ -288,6 +288,22 @@ _BAD_POLYGON = '{"type":"Polygon","coordinates":[[[0,0],[1,1]]]}'
             "updated = TIMESTAMP('2020-13-01T00:00:00Z')",
             "month must be in 1..12",
         ),
+        (
+            "cql2-text",
+            "updated = TIMESTAMP('2020-01-01T00:00:00+25:00')",
+            "offset must be under 24 hours",
+        ),
+        (
+            "cql2-json",
+            '{"op":"t_after","args":[{"property":"updated"},{"timestamp":"2020-01-01T00:00:00+25:00"}]}',
+            "offset must be under 24 hours",
+        ),
+        (
+            "cql2-json",
+            '{"op":"s_intersects","args":[{"property":"geometry"},{"type":"GeometryCollection",'
+            '"geometries":[{"type":"Point","coordinates":[1,1]}]}]}',
+            "a geometry collection can only be written in CQL2 text",
+        ),
         ("cql2-json", '{"op":"not","args":[{"property":"srid"}]}', "take predicates"),
         (
             "cql2-json",
@@ -352,6 +368,12 @@ def _at_the_limits(length: int = 10_000) -> dict[str, tuple[str, str]]:
         "fraction": compared({"timestamp": "2020-01-01T00:00:00." + digits}),
         "interval": as_json(
             {"op": "t_during", "args": [updated, {"interval": [digits, ".."]}]}
+        ),
+        "interval_words": as_json(
+            {
+                "op": "t_during",
+                "args": [updated, {"interval": ["1 " * (room // 2), ".."]}],
+            }
         ),
         "wrapped_timestamp": compared(wrapped(filter={"timestamp": digits})),
         "wrapped_interval": compared(wrapped(filter={"interval": [digits, ".."]})),
@@ -476,6 +498,96 @@ async def test_a_geometry_crs_is_an_epsg_code(
     assert "EPSG" in resp.json()["detail"]
 
 
+_BAD_BBOXES = {
+    "undecodable": '["\u202e",2,3,4]',
+    "strings": '["1","2","3","4"]',
+    "boolean": "[true,2,3,4]",
+    "null": "[null,2,3,4]",
+    "nan": "[NaN,2,3,4]",
+    "infinity": "[1,2,Infinity,4]",
+    "too_large": f"[{'9' * 400},2,3,4]",
+    "height": '[1,2,"a",3,4,5]',
+    "three": "[1,2,3]",
+    "not_a_list": '"1,2,3,4"',
+}
+
+
+def _bbox_filters(bbox: str) -> dict[str, str]:
+    """A bbox everywhere a CQL2 JSON filter can hold one."""
+    point, box = '{"property":"geometry"}', f'{{"bbox":{bbox}}}'
+    call = f'{{"function":{{"name":"lower","arguments":[{box}]}}}}'
+    return {
+        "operand": f'{{"op":"s_intersects","args":[{point},{box}]}}',
+        "argument": f'{{"op":"=","args":[{call},1]}}',
+        "list": f'{{"op":"in","args":[{point},[{box}]]}}',
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("bbox", _BAD_BBOXES)
+async def test_a_bbox_that_isnt_finite_numbers_is_a_400(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    filter_dataset: Dataset,  # noqa: F811
+    bbox: str,
+):
+    dataset = f"/datasets/{filter_dataset.id}"
+    world = {"bbox": [-1, -1, 1, 1]}
+    buffer = {"operation": "buffer", "distance_meters": 10}
+    for expr in _bbox_filters(_BAD_BBOXES[bbox]).values():
+        answers = []
+        for url, values in (
+            ("/search/datasets/", {}),
+            ("/search/datasets/", {"q": "points"}),
+            ("/collections/datasets/items", {}),
+            (_items_url(filter_dataset), {}),
+        ):
+            params = {**values, "filter-lang": "cql2-json", "filter": expr}
+            answers.append(await client.get(url, params=params))
+        answers.append(await client.get(f"{dataset}/rows/", params={"filter": expr}))
+        for url, body in (
+            (f"{dataset}/aggregate/", {"op": "count"}),
+            (f"{dataset}/aggregate/", {"op": "count", **world}),
+            (f"{dataset}/analysis/preview/", buffer),
+        ):
+            content = json.dumps(body)[:-1] + f', "filter": {expr}}}'
+            answers.append(
+                await client.post(
+                    url,
+                    content=content,
+                    headers={**admin_auth_header, "content-type": "application/json"},
+                )
+            )
+        for resp in answers:
+            assert resp.status_code in (400, 422), (resp.url, resp.text)
+            assert "a bbox takes four or six finite numbers" in resp.text, resp.url
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("gap", ["", " "])
+@pytest.mark.parametrize(
+    ("offset", "names"), [("+0000", ["Alpha", "Beta"]), ("+02:00", ["Alpha"])]
+)
+async def test_a_space_before_the_offset_selects_the_same_rows(
+    client: AsyncClient,
+    filter_dataset: Dataset,  # noqa: F811
+    gap: str,
+    offset: str,
+    names: list[str],
+):
+    """Ruby and ``strftime`` write one. Beta was built at 12:00 that day."""
+    stamp = f"2021-06-15 13:00:00{gap}{offset}"
+    expr = {"op": "<", "args": [{"property": "built"}, {"timestamp": stamp}]}
+    resp = await client.get(
+        _items_url(filter_dataset),
+        params={"filter-lang": "cql2-json", "filter": json.dumps(expr)},
+    )
+
+    assert resp.status_code == 200, resp.text
+    found = [f["properties"]["name"] for f in resp.json()["features"]]
+    assert sorted(found) == names
+
+
 class _TableSwapped(Exception):
     sqlstate = "XX000"
 
@@ -547,7 +659,9 @@ async def test_an_internal_database_error_blames_only_a_spatial_filter(
         ),
         '{"op":"=","args":[{"property":"updated"},{"timestamp":"2020-01-01 00:00:00"}]}',
         '{"op":"=","args":[{"property":"updated"},{"timestamp":"2020-01-01t00:00:00z"}]}',
+        '{"op":"=","args":[{"property":"updated"},{"timestamp":"2020-01-01 00:00:00 +0000"}]}',
         '{"op":"t_during","args":[{"property":"updated"},{"interval":["2020-01-01t00:00z","P1D"]}]}',
+        '{"op":"t_during","args":[{"property":"updated"},{"interval":["2020-01-01 00:00:00 Z","2021-01-01T00:00 +01"]}]}',
         '{"op":"=","args":[{"property":"updated"},{"timestamp":"2020-01-01T00:00:00.5+02:00"}]}',
     ],
 )

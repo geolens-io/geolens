@@ -105,10 +105,10 @@ class SearchQueryParams(BaseModel):
         description=(
             f"CQL2 filter expression. It can nest at most {MAX_FILTER_DEPTH} levels, "
             "where a run of `AND`s or `OR`s counts as one, and test the geometry at "
-            f"most {MAX_GEOMETRY_TESTS} times. A geometry collection can nest at most "
-            f"{MAX_COLLECTION_DEPTH} levels. In CQL2 JSON, a timestamp is a full "
-            "date, such as `2026-05-01`, or a date and time, such as "
-            "`2026-05-01T12:00:00Z`."
+            f"most {MAX_GEOMETRY_TESTS} times. CQL2 text takes a geometry collection "
+            f"nested at most {MAX_COLLECTION_DEPTH} levels; CQL2 JSON takes none. In "
+            "CQL2 JSON, a timestamp is a full date, such as `2026-05-01`, or a date "
+            "and time, such as `2026-05-01T12:00:00Z`."
         ),
     )
     cql2_filter_lang: str = Query(

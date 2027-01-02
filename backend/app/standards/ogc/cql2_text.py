@@ -64,6 +64,16 @@ def _unescape(match: re.Match[str]) -> str:
     return "'" if match[0] == "''" or match[1] == "'" else match[0]
 
 
+def read_timestamp(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        # Python describes this one in terms of its own timedelta class.
+        if "timedelta" in str(exc):
+            raise ValueError("a timestamp's offset must be under 24 hours") from exc
+        raise
+
+
 @functools.cache
 def _parser() -> Any:
     from lark import Lark, v_args
@@ -75,7 +85,7 @@ def _parser() -> Any:
             return re.sub(r"''|\\(.)", _unescape, token[1:-1], flags=re.DOTALL)
 
         def DATETIME(self, token: str) -> datetime:
-            return datetime.fromisoformat(token)
+            return read_timestamp(token)
 
         @v_args(inline=True)
         def neg(self, value: Any) -> Any:

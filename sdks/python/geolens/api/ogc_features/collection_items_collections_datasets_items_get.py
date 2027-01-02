@@ -38,7 +38,6 @@ def _get_kwargs(
     sort_desc: bool | None | Unset = UNSET,
     offset: int | Unset = 0,
     limit: int | Unset = 10,
-    filter_: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     exclude_synthetic: bool | Unset = True,
     spatial_predicate: CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate
@@ -46,6 +45,7 @@ def _get_kwargs(
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
     keywords: list[str] | None | Unset = UNSET,
+    filter_: None | str | Unset = UNSET,
     filter_lang: str | Unset = "cql2-text",
 ) -> dict[str, Any]:
 
@@ -174,13 +174,6 @@ def _get_kwargs(
 
     params["limit"] = limit
 
-    json_filter_: None | str | Unset
-    if isinstance(filter_, Unset):
-        json_filter_ = UNSET
-    else:
-        json_filter_ = filter_
-    params["filter"] = json_filter_
-
     json_datetime_: None | str | Unset
     if isinstance(datetime_, Unset):
         json_datetime_ = UNSET
@@ -221,6 +214,13 @@ def _get_kwargs(
     else:
         json_keywords = keywords
     params["keywords"] = json_keywords
+
+    json_filter_: None | str | Unset
+    if isinstance(filter_, Unset):
+        json_filter_ = UNSET
+    else:
+        json_filter_ = filter_
+    params["filter"] = json_filter_
 
     params["filter-lang"] = filter_lang
 
@@ -312,7 +312,6 @@ def sync_detailed(
     sort_desc: bool | None | Unset = UNSET,
     offset: int | Unset = 0,
     limit: int | Unset = 10,
-    filter_: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     exclude_synthetic: bool | Unset = True,
     spatial_predicate: CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate
@@ -320,6 +319,7 @@ def sync_detailed(
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
     keywords: list[str] | None | Unset = UNSET,
+    filter_: None | str | Unset = UNSET,
     filter_lang: str | Unset = "cql2-text",
 ) -> Response[OGCFeatureCollectionResponse | ProblemDetail]:
     """List catalog records
@@ -358,7 +358,6 @@ def sync_detailed(
         sort_desc (bool | None | Unset):
         offset (int | Unset):  Default: 0.
         limit (int | Unset):  Default: 10.
-        filter_ (None | str | Unset):
         datetime_ (None | str | Unset):
         exclude_synthetic (bool | Unset):  Default: True.
         spatial_predicate (CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate | Unset):
@@ -366,6 +365,11 @@ def sync_detailed(
         geometry (None | str | Unset):
         collection_id (None | Unset | UUID):
         keywords (list[str] | None | Unset): Filter by keywords
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
 
     Raises:
@@ -396,13 +400,13 @@ def sync_detailed(
         sort_desc=sort_desc,
         offset=offset,
         limit=limit,
-        filter_=filter_,
         datetime_=datetime_,
         exclude_synthetic=exclude_synthetic,
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
         keywords=keywords,
+        filter_=filter_,
         filter_lang=filter_lang,
     )
 
@@ -435,7 +439,6 @@ def sync(
     sort_desc: bool | None | Unset = UNSET,
     offset: int | Unset = 0,
     limit: int | Unset = 10,
-    filter_: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     exclude_synthetic: bool | Unset = True,
     spatial_predicate: CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate
@@ -443,6 +446,7 @@ def sync(
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
     keywords: list[str] | None | Unset = UNSET,
+    filter_: None | str | Unset = UNSET,
     filter_lang: str | Unset = "cql2-text",
 ) -> OGCFeatureCollectionResponse | ProblemDetail | None:
     """List catalog records
@@ -481,7 +485,6 @@ def sync(
         sort_desc (bool | None | Unset):
         offset (int | Unset):  Default: 0.
         limit (int | Unset):  Default: 10.
-        filter_ (None | str | Unset):
         datetime_ (None | str | Unset):
         exclude_synthetic (bool | Unset):  Default: True.
         spatial_predicate (CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate | Unset):
@@ -489,6 +492,11 @@ def sync(
         geometry (None | str | Unset):
         collection_id (None | Unset | UUID):
         keywords (list[str] | None | Unset): Filter by keywords
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
 
     Raises:
@@ -520,13 +528,13 @@ def sync(
         sort_desc=sort_desc,
         offset=offset,
         limit=limit,
-        filter_=filter_,
         datetime_=datetime_,
         exclude_synthetic=exclude_synthetic,
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
         keywords=keywords,
+        filter_=filter_,
         filter_lang=filter_lang,
     ).parsed
 
@@ -553,7 +561,6 @@ async def asyncio_detailed(
     sort_desc: bool | None | Unset = UNSET,
     offset: int | Unset = 0,
     limit: int | Unset = 10,
-    filter_: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     exclude_synthetic: bool | Unset = True,
     spatial_predicate: CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate
@@ -561,6 +568,7 @@ async def asyncio_detailed(
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
     keywords: list[str] | None | Unset = UNSET,
+    filter_: None | str | Unset = UNSET,
     filter_lang: str | Unset = "cql2-text",
 ) -> Response[OGCFeatureCollectionResponse | ProblemDetail]:
     """List catalog records
@@ -599,7 +607,6 @@ async def asyncio_detailed(
         sort_desc (bool | None | Unset):
         offset (int | Unset):  Default: 0.
         limit (int | Unset):  Default: 10.
-        filter_ (None | str | Unset):
         datetime_ (None | str | Unset):
         exclude_synthetic (bool | Unset):  Default: True.
         spatial_predicate (CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate | Unset):
@@ -607,6 +614,11 @@ async def asyncio_detailed(
         geometry (None | str | Unset):
         collection_id (None | Unset | UUID):
         keywords (list[str] | None | Unset): Filter by keywords
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
 
     Raises:
@@ -637,13 +649,13 @@ async def asyncio_detailed(
         sort_desc=sort_desc,
         offset=offset,
         limit=limit,
-        filter_=filter_,
         datetime_=datetime_,
         exclude_synthetic=exclude_synthetic,
         spatial_predicate=spatial_predicate,
         geometry=geometry,
         collection_id=collection_id,
         keywords=keywords,
+        filter_=filter_,
         filter_lang=filter_lang,
     )
 
@@ -674,7 +686,6 @@ async def asyncio(
     sort_desc: bool | None | Unset = UNSET,
     offset: int | Unset = 0,
     limit: int | Unset = 10,
-    filter_: None | str | Unset = UNSET,
     datetime_: None | str | Unset = UNSET,
     exclude_synthetic: bool | Unset = True,
     spatial_predicate: CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate
@@ -682,6 +693,7 @@ async def asyncio(
     geometry: None | str | Unset = UNSET,
     collection_id: None | Unset | UUID = UNSET,
     keywords: list[str] | None | Unset = UNSET,
+    filter_: None | str | Unset = UNSET,
     filter_lang: str | Unset = "cql2-text",
 ) -> OGCFeatureCollectionResponse | ProblemDetail | None:
     """List catalog records
@@ -720,7 +732,6 @@ async def asyncio(
         sort_desc (bool | None | Unset):
         offset (int | Unset):  Default: 0.
         limit (int | Unset):  Default: 10.
-        filter_ (None | str | Unset):
         datetime_ (None | str | Unset):
         exclude_synthetic (bool | Unset):  Default: True.
         spatial_predicate (CollectionItemsCollectionsDatasetsItemsGetSpatialPredicate | Unset):
@@ -728,6 +739,11 @@ async def asyncio(
         geometry (None | str | Unset):
         collection_id (None | Unset | UUID):
         keywords (list[str] | None | Unset): Filter by keywords
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
 
     Raises:
@@ -760,13 +776,13 @@ async def asyncio(
             sort_desc=sort_desc,
             offset=offset,
             limit=limit,
-            filter_=filter_,
             datetime_=datetime_,
             exclude_synthetic=exclude_synthetic,
             spatial_predicate=spatial_predicate,
             geometry=geometry,
             collection_id=collection_id,
             keywords=keywords,
+            filter_=filter_,
             filter_lang=filter_lang,
         )
     ).parsed

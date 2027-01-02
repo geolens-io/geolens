@@ -10,8 +10,13 @@ from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.db.compiled_cache import UNCACHED
 from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.modules.catalog.datasets.domain.service import (
+    compile_layer_filter,
+    resolve_source_feature_count,
+)
+from app.modules.catalog.features.service import get_features
 from app.processing.analysis.tasks import _materialize
-from app.standards.ogc.filtering import apply_cql2_filter
+from app.standards.ogc.filtering import apply_cql2_filter, compile_feature_cql2
 
 from tests.factories import get_user_id
 from tests.test_analysis_layer_filter import _create_points
@@ -102,7 +107,52 @@ async def test_a_filtered_request_keeps_no_compiled_statement(
     assert _kept(f"{name} IS NULL OR") == []
 
 
-async def test_the_worker_keeps_no_compiled_statement(points: Dataset, test_db_session):
+async def test_a_page_of_repeated_ids_keeps_no_compiled_statement(
+    client: AsyncClient, points: Dataset, test_db_session
+):
+    """Features that share a gid are read through a cursor."""
+    await test_db_session.execute(
+        text(f"ALTER TABLE data.{points.table_name} DROP COLUMN gid, ADD gid integer")
+    )
+    await test_db_session.execute(text(f"UPDATE data.{points.table_name} SET gid = 1"))
+    await test_db_session.commit()
+
+    resp = await client.get(
+        f"/collections/{points.id}/items",
+        params={"filter": json.dumps(_filter("kind", 3)), "filter-lang": "cql2-json"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["numberMatched"] == 6
+    assert _kept("kind IS NULL OR") == []
+
+
+async def test_a_bounded_count_keeps_no_compiled_statement(points: Dataset):
+    """The size checks of an analysis, and a page total that stops at a cap."""
+    import app.core.db as db_module
+
+    async with db_module.async_session() as db:
+        layer_filter = await compile_layer_filter(
+            db, points, _filter("kind", 3), bind_prefix="src"
+        )
+        counted = await resolve_source_feature_count(
+            db, points, cap=100, layer_filter=layer_filter
+        )
+        where, binds = compile_feature_cql2(
+            json.dumps(_filter("kind", 3)), "cql2-json", {"kind": "text"}
+        )
+        page = await get_features(
+            db, points.table_name, cql2_where=where, cql2_binds=binds
+        )
+
+    assert counted == page.total == 6
+    assert _kept("kind IS NULL OR") == []
+
+
+@pytest.mark.parametrize("operation", ["centroid", "dissolve"])
+async def test_the_worker_keeps_no_compiled_statement(
+    points: Dataset, test_db_session, operation: str
+):
     admin_id = await get_user_id(test_db_session, "admin")
     job = await _create_job(test_db_session, admin_id)
 
@@ -110,7 +160,7 @@ async def test_the_worker_keeps_no_compiled_statement(points: Dataset, test_db_s
         job_id=str(job.id),
         dataset_id=str(points.id),
         user_id=str(admin_id),
-        operation="centroid",
+        operation=operation,
         title=f"Uncached {uuid.uuid4().hex[:6]}",
         source_filter=_filter("kind", 3),
     )
