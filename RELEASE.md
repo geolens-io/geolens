@@ -112,8 +112,8 @@ commit:
    Check the **Release dispatches** summary for skipped or failed targets.
    Review the newsletter status there too. With Buttondown configured, the
    workflow schedules a short release email for delivery in 24 hours. It sends
-   one for each `X.Y.0` release and for any release with a `### Security`
-   entry. The paragraphs above the first `###` heading of the CHANGELOG section
+   one for each `X.Y.0` release and for any release with a bullet under a
+   heading that is exactly `### Security`. The paragraphs above the first `###` heading of the CHANGELOG section
    are that email, cut at 200 words. Lead with what is new, then what to do
    before upgrading. A security release says so in its first sentence.
    A missing token skips a target. Token creation or dispatch failures warn

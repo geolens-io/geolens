@@ -71,6 +71,23 @@ def test_release_job_runs_only_for_a_tag_push_smoke():
     assert "github.event.workflow_run.conclusion == 'success'" in condition
 
 
+def test_a_timed_out_notes_job_stops_neither_the_release_nor_the_aliases():
+    """A timeout cancels the job, and the implicit success() skips dependents."""
+    jobs = _load(WORKFLOWS / "release.yml")["jobs"]
+    assert jobs["release"]["if"].split(" && ") == [
+        "!cancelled()",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "needs.promote.result == 'success'\n",
+    ]
+    assert jobs["aliases"]["if"].split(" && ") == [
+        "!cancelled()",
+        "needs.release.result == 'success'",
+        "needs.promote.outputs.state != 'repair'",
+        "!contains(github.event.workflow_run.head_branch, '-')\n",
+    ]
+
+
 def _step(steps: list[dict[str, Any]], name: str) -> int:
     return next(i for i, step in enumerate(steps) if step.get("name") == name)
 
@@ -622,20 +639,43 @@ def test_only_the_read_only_notes_job_runs_the_tagged_script():
         "persist-credentials": False,
         "ref": "refs/tags/${{ env.TAG }}",
     }
-    render = notes["steps"][1]["run"]
-    assert render.index('!= "${SMOKED_SHA}"') < render.index("render_release_text.py")
 
     steps = jobs["release"]["steps"]
     runs = "\n".join(step.get("run", "") for step in steps)
     assert not re.search(r"\bpython3?\b|\b(ba)?sh scripts/", runs)
     # With no run-id or token, the artifact can only come from this run.
     [download] = [s for s in steps if "download-artifact@" in s.get("uses", "")]
+    assert download["continue-on-error"] is True
+    artifact = "release-text-${{ github.run_attempt }}"
+    assert notes["steps"][2]["with"]["name"] == artifact
     assert download["with"] == {
-        "name": notes["steps"][2]["with"]["name"],
+        "name": artifact,
         "path": "${{ runner.temp }}/release-text",
     }
     used = set(re.findall(r"release-text/([\w.-]+)", runs))
     assert used == {"notes.md", "email.md", "decision"}
+
+
+@pytest.mark.parametrize(("smoked", "rendered"), [(SHA, True), ("b" * 40, False)])
+def test_notes_job_runs_only_the_smoked_commits_script(tmp_path, smoked, rendered):
+    step = _named_step("release.yml", "notes", "Write the text from the smoked commit")
+    proc = _run_step(
+        step,
+        tmp_path,
+        {"git": f"echo {SHA}", "python3": 'echo "$@" > ran'},
+        TAG="v1.2.3",
+        SMOKED_SHA=smoked,
+        RUNNER_TEMP=str(tmp_path),
+    )
+    assert proc.returncode == (0 if rendered else 1), proc.stdout + proc.stderr
+    assert (tmp_path / "ran").exists() is rendered
+    if rendered:
+        assert (tmp_path / "ran").read_text().split() == [
+            "scripts/render_release_text.py",
+            "v1.2.3",
+            REPO,
+            f"{tmp_path}/release-text",
+        ]
 
 
 def _release_text(tmp_path: Path, **files: str) -> None:
@@ -704,7 +744,7 @@ DIGEST = "Short lead.\n\n{{ subscribe_form }}\n"
             None,
             "skipped (patch release with no security fix)",
         ),
-        ({"decision": "draft\n"}, "draft", FALLBACK, "drafted"),
+        ({"decision": "draft\n", "notes": FALLBACK}, "draft", FALLBACK, "drafted"),
         ({}, "draft", CURATED, "drafted"),
         ({"email_md": DIGEST}, "draft", CURATED, "drafted"),
         ({"decision": "send it\n", "email_md": DIGEST}, "draft", CURATED, "drafted"),
@@ -712,6 +752,18 @@ DIGEST = "Short lead.\n\n{{ subscribe_form }}\n"
             {"decision": "send\nskip\n", "email_md": DIGEST},
             "draft",
             CURATED,
+            "drafted",
+        ),
+        (
+            {"decision": "send" + "\n" * 20 + "x" * 1_000_000, "email_md": DIGEST},
+            "draft",
+            CURATED,
+            "drafted",
+        ),
+        (
+            {"decision": "send\n", "email_md": DIGEST, "notes": FALLBACK},
+            "draft",
+            DIGEST,
             "drafted",
         ),
         ({"decision": "send\n"}, None, None, "FAILED"),
@@ -726,6 +778,8 @@ DIGEST = "Short lead.\n\n{{ subscribe_form }}\n"
         "no-decision",
         "unknown-word",
         "two-words",
+        "oversized-decision",
+        "send-with-fallback-notes",
         "no-email",
         "blank-email",
         "oversized-email",
@@ -738,10 +792,8 @@ def test_release_email_is_the_digest_or_a_draft_or_none(
     step = _named_step(
         "release.yml", "release", "Notify downstream targets of the release"
     )
-    _release_text(tmp_path, **rendered)
-    (tmp_path / "release-notes.md").write_text(
-        FALLBACK if rendered == {"decision": "draft\n"} else CURATED
-    )
+    _release_text(tmp_path, **{k: v for k, v in rendered.items() if k != "notes"})
+    (tmp_path / "release-notes.md").write_text(rendered.get("notes", CURATED))
     posted = tmp_path / "newsletter.json"
     curl = f"""
 while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; [ "$1" = POST ] && post=1; shift; done
@@ -772,6 +824,7 @@ printf 200"""
         assert title in proc.stdout
         assert not posted.exists()
         return
+    assert "head -c 16 " in step["run"]
     known = rendered.get("decision") in ("send\n", "draft\n")
     assert ("Newsletter decision unreadable" in proc.stdout) is not known
     email = json.loads(posted.read_text())

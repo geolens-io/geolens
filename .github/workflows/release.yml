@@ -93,8 +93,10 @@ jobs:
 
   # Runs the tagged commit's script here because this job has only a read-only
   # token and no secrets. The release job, which can write, takes the files as
-  # data. If this job fails, the release still publishes, with the notes' links
-  # left relative and the email left as a draft.
+  # data. If this job fails or times out, the release still publishes, with the
+  # notes' links left relative and the email left as a draft. GitHub cancels a
+  # job that times out, which continue-on-error doesn't cover, so release and
+  # aliases use !cancelled() and name the jobs they depend on.
   notes:
     name: Write the release notes and email
     needs: promote
@@ -127,6 +129,7 @@ jobs:
     name: Create GitHub Release
     needs: [promote, notes]
     if: >
+      !cancelled() &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       needs.promote.result == 'success'
@@ -540,7 +543,10 @@ jobs:
           # word, and anything else leaves the full notes as a draft. A blank
           # email, or one far larger than its 200-word digest, creates nothing.
           EMAIL="$RUNNER_TEMP/release-text/email.md"
-          DECISION=$(cat "$RUNNER_TEMP/release-text/decision" 2>/dev/null || true)
+          # Newlines become spaces so that padding can't hide text past the
+          # 16 bytes read.
+          DECISION=$(head -c 16 "$RUNNER_TEMP/release-text/decision" 2>/dev/null | tr '\n' ' ' || true)
+          DECISION="${DECISION% }"
           case "$DECISION" in
             skip|draft) ;;
             send)
@@ -613,7 +619,7 @@ jobs:
               # A digest of the curated section is safe to send unreviewed.
               # Commit-subject fallback notes (the '> **Note**' banner above)
               # are not, so those stay a draft for a rewrite.
-              if [ "$DECISION" != "send" ] || grep -qF '> **Note**' newsletter.md; then
+              if [ "$DECISION" != "send" ] || grep -qF '> **Note**' release-notes.md newsletter.md; then
                 NEWSLETTER_STATUS="draft"
                 PUBLISH_DATE=""
               elif [ "$LOOKUP_OK" = "0" ]; then
@@ -776,7 +782,11 @@ jobs:
   aliases:
     name: Update stable image aliases
     needs: [promote, release]
-    if: needs.promote.outputs.state != 'repair' && !contains(github.event.workflow_run.head_branch, '-')
+    if: >
+      !cancelled() &&
+      needs.release.result == 'success' &&
+      needs.promote.outputs.state != 'repair' &&
+      !contains(github.event.workflow_run.head_branch, '-')
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
