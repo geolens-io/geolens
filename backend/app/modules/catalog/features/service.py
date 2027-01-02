@@ -551,8 +551,15 @@ async def _property_filter_predicates(
         if col not in allowed_columns:
             continue
         param_name = f"prop_{index}"
-        clauses.append(f"{quote_ident_for_text(col)} = :{param_name}")
         bind = _property_filter_bind(param_name, col, live_types.get(col), val)
+        placeholder = f":{param_name}"
+        if bind is not None and isinstance(bind.type, sa_types.REAL):
+            # The asyncpg dialect renders a REAL bind as $1::FLOAT, and a
+            # real column compared with a float8 is promoted to float8, so
+            # 0.1::real = 0.1::float8 is FALSE. The outer cast keeps the
+            # comparison in float4, as compile_feature_cql2 does for CQL2.
+            placeholder = f"CAST({placeholder} AS REAL)"
+        clauses.append(f"{quote_ident_for_text(col)} = {placeholder}")
         if bind is None:
             raw_binds[param_name] = val
         else:
