@@ -824,8 +824,6 @@ jobs:
       PGPASSWORD: geolens_test
       S3_BUCKET: geolens-backups-ci
       S3_ENDPOINT: http://localhost:9000
-      S3_ACCESS_KEY_ID: minioadmin
-      S3_SECRET_ACCESS_KEY: minioadmin
     services:
       postgres:
         image: postgis/postgis:18-3.6
@@ -840,30 +838,49 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-      minio:
-        # bitnami/minio:* tags were withdrawn in Bitnami's Aug-2025 "Secure
-        # Images" migration (all bitnami/minio:<tag> now 404). The last free
-        # build lives under bitnamilegacy/, pinned here by digest for
-        # reproducibility (auto-runs `minio server` + ships `mc` for the
-        # healthcheck — bucket is pre-created via MINIO_DEFAULT_BUCKETS).
-        image: bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
-        env:
-          MINIO_ROOT_USER: minioadmin
-          MINIO_ROOT_PASSWORD: minioadmin
-          MINIO_DEFAULT_BUCKETS: geolens-backups-ci
-        ports:
-          - 9000:9000
-        options: >-
-          --health-cmd "mc ready local || curl -sf http://localhost:9000/minio/health/live"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+
+      - name: Start MinIO with a credential generated for this run
+        env:
+          # bitnami/minio:* tags were withdrawn in Bitnami's Aug-2025 "Secure
+          # Images" migration (all bitnami/minio:<tag> now 404). The last free
+          # build lives under bitnamilegacy/, pinned here by digest for
+          # reproducibility (auto-runs `minio server` + ships `mc` for the
+          # healthcheck — bucket is pre-created via MINIO_DEFAULT_BUCKETS).
+          MINIO_IMAGE: bitnamilegacy/minio@sha256:451fe6858cb770cc9d0e77ba811ce287420f781c7c1b806a386f6896471a349c
+        run: |
+          # A `services:` container takes its env before any step runs, so it
+          # could only be given a credential written into this file.
+          MINIO_ROOT_USER=$(openssl rand -hex 16)
+          MINIO_ROOT_PASSWORD=$(openssl rand -hex 16)
+          echo "::add-mask::$MINIO_ROOT_USER"
+          echo "::add-mask::$MINIO_ROOT_PASSWORD"
+          export MINIO_ROOT_USER MINIO_ROOT_PASSWORD
+          {
+            echo "S3_ACCESS_KEY_ID=$MINIO_ROOT_USER"
+            echo "S3_SECRET_ACCESS_KEY=$MINIO_ROOT_PASSWORD"
+          } >> "$GITHUB_ENV"
+          docker pull -q "$MINIO_IMAGE" || { sleep 15; docker pull -q "$MINIO_IMAGE"; }
+          docker run -d --name ci-minio -p 9000:9000 \
+            -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWORD \
+            -e MINIO_DEFAULT_BUCKETS="$S3_BUCKET" \
+            --health-cmd "mc ready local || curl -sf http://localhost:9000/minio/health/live" \
+            --health-interval 5s --health-timeout 5s --health-retries 20 \
+            "$MINIO_IMAGE"
+          for _ in $(seq 1 100); do
+            state=$(docker inspect -f '{{.State.Status}} {{.State.Health.Status}}' ci-minio)
+            [ "$state" = "running healthy" ] && exit 0
+            [ "$state" = "running starting" ] || break
+            sleep 2
+          done
+          echo "::error::MinIO did not become healthy (${state})"
+          docker logs ci-minio
+          exit 1
 
       - name: Build backup image (Dockerfile --target backup, --load for docker run)
         run: |
@@ -1151,7 +1168,7 @@ jobs:
         env:
           BACKUP_IMAGE: geolens-backup:ci
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
-          MINIO_CONTAINER: ${{ job.services.minio.id }}
+          MINIO_CONTAINER: ci-minio
         run: |
           # A SKIP line means Docker or a service container was missing and
           # nothing was asserted.

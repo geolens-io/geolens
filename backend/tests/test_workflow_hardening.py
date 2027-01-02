@@ -51,6 +51,14 @@ def test_top_level_permissions_grant_no_write_scope():
         )
 
 
+def test_workflows_and_compose_files_set_no_public_minio_credential():
+    paths = [*WORKFLOWS.glob("*.yml"), *REPO_ROOT.glob("docker-compose*.yml")]
+    paths += (REPO_ROOT / "scripts" / "tests").glob("*.compose.yml")
+    for path in paths:
+        # Parsed, so that a YAML comment may still name the credential.
+        assert "minioadmin" not in str(_load(path)).lower(), path.name
+
+
 def test_publish_job_holds_the_image_push_and_attestation_scopes():
     jobs = _load(WORKFLOWS / "publish.yml")["jobs"]
     assert jobs["publish"]["permissions"] == {"contents": "read", "packages": "write"}
