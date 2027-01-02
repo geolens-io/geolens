@@ -18,6 +18,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.read_snapshot import admit_next_snapshot
 from app.core.db.sqlstate import TABLE_ABSENT, sqlstate
 from app.core.identity import Identity
@@ -581,7 +582,8 @@ async def _select_rows(
         text(
             # codeql[py/sql-injection]
             f"{with_sql}SELECT {select_sql} FROM {table_ref}{where_sql} ORDER BY {order_sql} LIMIT :limit"
-        ).bindparams(*cql2_binds, **bind_params)
+        ).bindparams(*cql2_binds, **bind_params),
+        execution_options=UNCACHED if cql2_filter else {},
     )
     return [
         {key: _json_safe(value) for key, value in row._mapping.items()}
@@ -624,7 +626,8 @@ async def _count_matches(
         text(
             # codeql[py/sql-injection]
             f"SELECT count(*) FROM (SELECT 1 FROM {table_ref}{where_sql} LIMIT :limit) AS matched"
-        ).bindparams(*cql2_binds, **bind_params)
+        ).bindparams(*cql2_binds, **bind_params),
+        execution_options=UNCACHED if cql2_filter else {},
     )
     count = result.scalar_one()
     if count > FILTERED_COUNT_CAP:

@@ -229,9 +229,10 @@ def _repair_depends_bound_query_model(schema: dict) -> None:
     """Publish the query parameters a ``Depends()``-bound model fails to declare.
 
     ``SearchQueryParams`` reaches ``collection_items`` via
-    ``Depends()``, and two fields don't survive — ``keywords`` reads as a
-    GET JSON body, and ``cql2_filter_lang``'s alias ``filter-lang`` can't
-    be named by pydantic's synthesized ``__init__``. Copies the correct
+    ``Depends()``, and three fields don't survive — ``keywords`` reads as a
+    GET JSON body, ``cql2_filter_lang``'s alias ``filter-lang`` can't
+    be named by pydantic's synthesized ``__init__``, and ``filter`` loses the
+    description that states its limits. Copies the correct
     definitions from ``search_datasets_endpoint`` rather than restating
     them (a hand-written mirror drifts); ``collection_items`` can't use
     that form itself since its five OGC parameters collapse a query
@@ -250,9 +251,9 @@ def _repair_depends_bound_query_model(schema: dict) -> None:
     donated = {
         parameter["name"]: parameter
         for parameter in donor.get("parameters", [])
-        if parameter.get("name") in {"keywords", "filter-lang"}
+        if parameter.get("name") in {"keywords", "filter", "filter-lang"}
     }
-    if len(donated) != 2:
+    if len(donated) != 3:
         # The donor stopped declaring them correctly; leave the target alone
         # rather than publishing a half-repaired contract.
         return

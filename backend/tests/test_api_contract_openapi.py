@@ -654,6 +654,17 @@ def test_search_operations_declare_filter_lang_under_its_wire_name() -> None:
         )
 
 
+def test_both_catalog_filters_state_their_limits() -> None:
+    schema = _openapi()
+    for path in _SEARCH_OPERATIONS:
+        parameters = {
+            p["name"]: p.get("description") or ""
+            for p in schema["paths"][path]["get"]["parameters"]
+        }
+        for limit in ("50 levels", "20 times", "CQL2 JSON takes none"):
+            assert limit in parameters["filter"], path
+
+
 def test_retained_validation_model_keeps_the_schema_it_references() -> None:
     """Never delete a schema a retained one still points at.
 

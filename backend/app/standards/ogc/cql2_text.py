@@ -8,8 +8,9 @@ https://github.com/geopython/pygeofilter, which no release includes yet.
 Only the rules those changes touch are carried here. They override the rules of
 the same name in the installed grammar, so everything else still comes from the
 installed package. ``test_cql2_text_grammar.py`` fails once the installed
-package parses these filters by itself; this module can then be deleted. Only
-``neg`` would be lost, which lets a minus sign stand before a property.
+package parses these filters by itself; this module can then be deleted. Two
+methods would be lost: ``neg`` lets a minus sign stand before a property, and
+``DATETIME`` reads a timestamp without a natural-language date library.
 
 The grammar rules and ``SINGLE_QUOTED`` are adapted from pygeofilter:
 
@@ -36,6 +37,7 @@ The grammar rules and ``SINGLE_QUOTED`` are adapted from pygeofilter:
 
 import functools
 import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +64,16 @@ def _unescape(match: re.Match[str]) -> str:
     return "'" if match[0] == "''" or match[1] == "'" else match[0]
 
 
+def read_timestamp(value: str) -> datetime:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError as exc:
+        # Python describes this one in terms of its own timedelta class.
+        if "timedelta" in str(exc):
+            raise ValueError("a timestamp's offset must be under 24 hours") from exc
+        raise
+
+
 @functools.cache
 def _parser() -> Any:
     from lark import Lark, v_args
@@ -71,6 +83,9 @@ def _parser() -> Any:
     class Transformer(installed.CQLTransformer):
         def SINGLE_QUOTED(self, token: str) -> str:
             return re.sub(r"''|\\(.)", _unescape, token[1:-1], flags=re.DOTALL)
+
+        def DATETIME(self, token: str) -> datetime:
+            return read_timestamp(token)
 
         @v_args(inline=True)
         def neg(self, value: Any) -> Any:

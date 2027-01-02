@@ -23,16 +23,18 @@ from typing import Any
 import structlog
 from fastapi import HTTPException, status
 from pydantic import BaseModel, Field
+from sqlalchemy import and_
 from sqlalchemy.exc import DBAPIError
 
-from app.core.db.pg_ranges import check_pg_value_range
+from app.core.db.compiled_cache import UncachedClause
+from app.core.db.pg_ranges import INT8_MAX, check_pg_value_range
 from app.core.db.sqlstate import (
     GEOMETRY_FAULT_SQLSTATE,
     is_caller_type_fault,
     sqlstate,
 )
 from app.modules.catalog.datasets.domain.models import Dataset, Record
-from app.standards.ogc.cql2_text import STRING_LITERAL
+from app.standards.ogc.cql2_text import STRING_LITERAL, read_timestamp
 from app.standards.ogc.cql2_text import parse as parse_cql2_text
 from app.standards.ogc.utils import build_url
 from app.modules.catalog.search.schemas import OGCRecordResponse
@@ -135,14 +137,49 @@ def _refuse_nul_in_json(node: Any) -> None:
             )
 
 
+# PostgreSQL's refusal of other text quotes it cut off inside a character, and
+# the driver then fails to decode the error.
+_SRID_RE = re.compile(r"-?[0-9]+")
+_RELATE_PATTERN_RE = re.compile(r"[012TF*]{9}", re.IGNORECASE | re.ASCII)
+
+
+def _refuse_unusable_geometry(geometry: dict) -> None:
+    """Raise HTTPException(400) for a geometry literal with a bad CRS or depth.
+
+    pygeoif reads a collection's members again at every level above them, so
+    only a few levels are allowed.
+    """
+    crs = geometry.get("crs", {}).get("properties", {}).get("name", "4326")
+    if not _SRID_RE.fullmatch(crs.rpartition("::")[-1]):
+        raise ValueError("a geometry's crs must be like urn:ogc:def:crs:EPSG::4326")
+    level = [geometry]
+    for _ in range(MAX_COLLECTION_DEPTH + 1):
+        level = [
+            member
+            for parent in level
+            if isinstance(parent, dict)
+            and isinstance(members := parent.get("geometries"), (list, tuple))
+            for member in members
+        ]
+    if level:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Invalid CQL2 expression: a geometry collection can nest at most "
+                f"{MAX_COLLECTION_DEPTH} levels"
+            ),
+        )
+
+
 def _refuse_deep_nesting(root: Any) -> None:
     """Raise HTTPException(400) where a filter nests past ``MAX_FILTER_DEPTH``.
 
     A run of one AND or OR counts once: it parses as a chain as deep as it is
     long, and SQLAlchemy flattens it. The walk keeps its own list of nodes, so
-    it needs no recursion.
+    it needs no recursion. Geometry literals are checked on the way.
     """
     from pygeofilter import ast as pgf_ast
+    from pygeofilter import values as pgf_values
 
     pending = [(root, 1)]
     while pending:
@@ -153,6 +190,8 @@ def _refuse_deep_nesting(root: Any) -> None:
                 detail=_FILTER_TOO_DEEP_DETAIL,
             )
         for child in node if isinstance(node, list) else node.get_sub_nodes():
+            if isinstance(child, pgf_values.Geometry):
+                _refuse_unusable_geometry(child.geometry)
             if isinstance(child, pgf_ast.Attribute) or not isinstance(
                 child, (pgf_ast.Node, list)
             ):
@@ -229,7 +268,7 @@ def _parse_cql2(filter_expr: str, filter_lang: str) -> Any:
                 )
             _refuse_nul_in_json(filter_dict)
             filter_dict = _normalize_cql2_json(filter_dict)
-        except ValueError as e:  # JSONDecodeError is a ValueError
+        except (*_MALFORMED_FILTER_ERRORS, OverflowError) as e:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"Invalid CQL2 expression: {e}",
@@ -338,12 +377,86 @@ def _refuse_scalar_geometry(node: Any, parent: Any = None) -> None:
             _refuse_scalar_geometry(sub, node)
 
 
-def _refuse_non_predicate_operands(root: Any) -> None:
-    """Raise ValueError where NOT, AND or OR is applied to a non-predicate.
+def _spatial_operand_error(node: Any) -> str | None:
+    """Return why an operand of the spatial predicate *node* isn't a geometry.
 
-    A boolean literal is a valid operand. No queryable here is boolean, so any
-    other literal or a property operand only fails later, as a type error from
-    PostgreSQL. Iterative, like the other walks over a filter near the length
+    PostgreSQL would read a string or a text column as WKT, and its error can
+    quote that text cut inside a character, which the driver fails to decode.
+    """
+    from pygeofilter import ast as pgf_ast
+    from pygeofilter import values as pgf_values
+
+    for operand in node.get_sub_nodes():
+        if isinstance(operand, pgf_ast.Attribute):
+            if operand.name != "geometry":
+                return "spatial predicates apply to the geometry property"
+        elif not isinstance(operand, (pgf_values.Geometry, pgf_values.Envelope)):
+            return "spatial predicates need a geometry literal (WKT or GeoJSON)"
+    if isinstance(node, pgf_ast.Relate) and not _RELATE_PATTERN_RE.fullmatch(
+        node.pattern
+    ):
+        return "a RELATE pattern takes nine of the characters 0, 1, 2, T, F and *"
+    if isinstance(node, pgf_ast.BBox) and not (
+        node.crs is None or _SRID_RE.fullmatch(str(node.crs))
+    ):
+        return "a BBOX crs must be an EPSG code"
+    return None
+
+
+def _operand_error(node: Any) -> str | None:
+    """Return why an operand of *node* is of a kind CQL2 doesn't allow there."""
+    from pygeofilter import ast as pgf_ast
+
+    if isinstance(
+        node,
+        (
+            pgf_ast.SpatialComparisonPredicate,
+            pgf_ast.SpatialDistancePredicate,
+            pgf_ast.Relate,
+            pgf_ast.BBox,
+        ),
+    ):
+        return _spatial_operand_error(node)
+    operands = node.get_sub_nodes()
+    predicates = (pgf_ast.Condition, pgf_ast.Predicate)
+    if isinstance(node, (pgf_ast.Not, pgf_ast.Combination)):
+        if not all(isinstance(operand, (*predicates, bool)) for operand in operands):
+            return "logical operators take predicates as operands"
+    elif not isinstance(node, pgf_ast.IsNull) and any(
+        isinstance(operand, predicates) for operand in operands
+    ):
+        return "a predicate can't be used as a value"
+    if isinstance(node, pgf_ast.Arithmetic):
+        for operand in operands:
+            if not isinstance(operand, (pgf_ast.Node, int, float)):
+                return "arithmetic takes numbers"
+            # Python multiplies literals exactly, to more digits than a bind can hold.
+            if isinstance(operand, int) and abs(operand) > INT8_MAX:
+                return "a number in arithmetic is out of range"
+            if (
+                isinstance(operand, pgf_ast.Attribute)
+                and operand.name not in FIELD_MAPPING
+            ):
+                return f"unknown property {operand.name!r} in arithmetic"
+    if isinstance(node, pgf_ast.Like):
+        pattern = node.pattern
+        parts = (
+            pattern.arguments if isinstance(pattern, pgf_ast.Function) else [pattern]
+        )
+        if not all(isinstance(part, str) for part in parts):
+            return "LIKE pattern must be a string"
+    return None
+
+
+def _refuse_misplaced_operands(root: Any) -> None:
+    """Raise ValueError where an operand is of a kind CQL2 doesn't allow there.
+
+    The evaluator would take it anyway: it computes literal arithmetic in Python,
+    reads an unknown property as a string holding its name, and copies an operand
+    of BETWEEN into both of its comparisons. NOT, AND and OR take a predicate or a
+    boolean literal; no queryable here is boolean, so a property there only fails
+    later, as a type error from PostgreSQL. Of the other nodes, only IS NULL takes
+    a predicate. Iterative, like the other walks over a filter near the length
     cap.
     """
     from pygeofilter import ast as pgf_ast
@@ -351,12 +464,8 @@ def _refuse_non_predicate_operands(root: Any) -> None:
     pending = [root]
     while pending:
         node = pending.pop()
-        if isinstance(node, (pgf_ast.Not, pgf_ast.Combination)):
-            for operand in node.get_sub_nodes():
-                if not isinstance(
-                    operand, (pgf_ast.Condition, pgf_ast.Predicate, bool)
-                ):
-                    raise ValueError("logical operators take predicates as operands")
+        if error := _operand_error(node):
+            raise ValueError(error)
         pending.extend(
             child for child in node.get_sub_nodes() if isinstance(child, pgf_ast.Node)
         )
@@ -508,7 +617,16 @@ def _extent_evaluator() -> type:
 
         def __init__(self, extent_match: ExtentMatch):
             super().__init__(FIELD_MAPPING, None)
-            self.extent_match = extent_match
+            self._extent_match = extent_match
+            self._geometry_tests = 0
+
+        def extent_match(self, match, **options):
+            self._geometry_tests += 1
+            if self._geometry_tests > MAX_GEOMETRY_TESTS:
+                raise ValueError(
+                    f"a filter can test the geometry at most {MAX_GEOMETRY_TESTS} times"
+                )
+            return self._extent_match(match, **options)
 
         def _leaf(self, lhs, rhs, test):
             extent = FIELD_MAPPING["geometry"]
@@ -643,7 +761,7 @@ def apply_cql2_filter(
     ast = parse_cql2_filter(filter_expr, filter_lang)
     try:
         _pin_timestamptz_literals(ast)
-        _refuse_non_predicate_operands(ast)
+        _refuse_misplaced_operands(ast)
         _refuse_scalar_geometry(ast)
         _refuse_mistyped_literals(ast)
         sa_filter = _extent_evaluator()(extent_match).evaluate(ast)
@@ -653,7 +771,7 @@ def apply_cql2_filter(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=_translation_detail(e)
         )
-    return stmt.where(sa_filter)
+    return stmt.where(UncachedClause(and_(sa_filter)))
 
 
 def build_queryables_response(public_api_url: str) -> dict:
@@ -730,6 +848,10 @@ _BIND_NAME_RE = re.compile(r"(?<!:):(\w+)")
 _FILTER_TOO_DEEP_DETAIL = "Invalid CQL2 expression: filter nests too deeply"
 # SQLAlchemy compiles the filter after these guards, so depth is checked at parse.
 MAX_FILTER_DEPTH = 50
+# Each test of a catalog record's extent compiles its own visibility subquery.
+MAX_GEOMETRY_TESTS = 20
+# GeoJSON advises against nesting collections at all.
+MAX_COLLECTION_DEPTH = 5
 
 _GEOMETRY_MARKER = "geometry"
 
@@ -918,6 +1040,41 @@ def _bbox_geometry(minx, miny, maxx, maxy) -> dict:
     return {"type": "Polygon", "coordinates": _bbox_ring(minx, miny, maxx, maxy)}
 
 
+# datetime.fromisoformat alone takes more than CQL2 clients mean: any character
+# between the date and the time, so a count of milliseconds reads as a date.
+_TIMESTAMP_RE = re.compile(
+    r"\d{4}-\d{2}-\d{2}"
+    r"(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?: ?(?:Z|[+-]\d{2}(?::?\d{2})?))?)?",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def _read_timestamp(value: str) -> datetime:
+    if not _TIMESTAMP_RE.fullmatch(value):
+        raise ValueError("a timestamp must be a full date, or a date and time")
+    # fromisoformat refuses a space before the offset after a short fraction.
+    return read_timestamp(re.sub(" (?=[Z+-])", "", value.upper()))
+
+
+def _json_interval(ends: Any) -> Any:
+    from pygeofilter.util import parse_date, parse_duration
+    from pygeofilter.values import Interval
+
+    def read(end: str) -> date | timedelta | None:
+        if end == "..":
+            return None
+        for reader in (parse_date, parse_duration):
+            try:
+                return reader(end)
+            except ValueError:
+                continue
+        return _read_timestamp(end)
+
+    if not isinstance(ends, list) or len(ends) != 2:
+        raise ValueError("an interval takes two ends")
+    return Interval(read(ends[0]), read(ends[1]))
+
+
 def _normalize_cql2_json(node):
     """Rewrite final-spec (21-065r2) JSON shapes pygeofilter 0.4.0 mis-parses.
 
@@ -928,7 +1085,12 @@ def _normalize_cql2_json(node):
       ``values.Envelope(x1, x2, y1, y2)``, scrambling axes so the SQLAlchemy
       backend renders a silently wrong polygon. Rewritten to an explicit
       GeoJSON Polygon, which renders correctly via parse_geometry.
+    - ``{"timestamp": ...}`` and ``{"interval": [...]}``: the parser reads them
+      with a natural-language date library, whose cost grows steeply with the
+      length of the string. Here each is a full date, or a date and time.
     """
+    from pygeofilter.values import Geometry
+
     if isinstance(node, list):
         return [_normalize_cql2_json(n) for n in node]
     if not isinstance(node, dict):
@@ -936,18 +1098,27 @@ def _normalize_cql2_json(node):
     if "type" in node and "coordinates" in node:
         # A GeoJSON geometry may carry the optional
         # ``bbox`` member; it is metadata, not a BBox literal — rewriting it
-        # would silently replace the shape with its bounding rectangle. Same
-        # precedence as pygeofilter's own walker (geometry before bbox).
-        return node
-    bbox = node.get("bbox")
-    if (
-        isinstance(bbox, list)
-        and len(bbox) in (4, 6)
-        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox)
-    ):
+        # would silently replace the shape with its bounding rectangle. Wrapped
+        # here, because the parser would read a plain dict's ``filter`` member, or
+        # a function's arguments, without the rewriting below.
+        return Geometry(node)
+    if node.get("type") == "GeometryCollection":
+        raise ValueError("a geometry collection can only be written in CQL2 text")
+    if "bbox" in node:
+        bbox = node["bbox"]
+        if not (
+            isinstance(bbox, list)
+            and len(bbox) in (4, 6)
+            and all(_is_finite_number(v) and not isinstance(v, bool) for v in bbox)
+        ):
+            raise ValueError("a bbox takes four or six finite numbers")
         if len(bbox) == 6:  # 3D bbox: Z bounds are ignored, like parse_bbox
             bbox = [bbox[0], bbox[1], bbox[3], bbox[4]]
         return _bbox_geometry(*bbox)
+    if isinstance(node.get("timestamp"), str):
+        return _read_timestamp(node["timestamp"])
+    if "interval" in node:
+        return _json_interval(node["interval"])
     out = {k: _normalize_cql2_json(v) for k, v in node.items()}
     args = out.get("args")
     if out.get("op") == "between" and isinstance(args, list) and len(args) == 3:

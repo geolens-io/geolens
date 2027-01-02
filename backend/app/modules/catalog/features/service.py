@@ -21,6 +21,7 @@ from sqlalchemy import types as sa_types
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.feature_ids import GID_UNUSABLE_SQL
 from app.core.db.sqlstate import TABLE_ABSENT, WRONG_OBJECT_TYPE, sqlstate
 from app.core.db.pg_ranges import (
@@ -587,7 +588,8 @@ async def planner_row_estimate(
             text(
                 f"EXPLAIN (FORMAT JSON) SELECT 1 FROM {quoted_table} t {where_sql}"
             ).bindparams(**binds)
-        )
+        ),
+        execution_options=UNCACHED,
     )
     payload = result.scalar_one()
     if isinstance(payload, (str, bytes)):
@@ -609,7 +611,8 @@ async def _bounded_total(
                 f"SELECT COUNT(*) FROM (SELECT 1 FROM {quoted} t {where_sql} "
                 f"LIMIT :count_cap) s"
             ).bindparams(**binds, count_cap=_FILTERED_COUNT_CAP + 1)
-        )
+        ),
+        execution_options=UNCACHED,
     )
     counted = int(capped_result.scalar_one())
     if counted <= _FILTERED_COUNT_CAP:
@@ -776,7 +779,7 @@ async def get_features(
     # quote_table and validated sort and filter columns supply the identifiers.
     # codeql[py/sql-injection]
     stmt = where.bind(text(data_sql), **page_binds, limit=limit + 1)
-    result = await db.execute(stmt)
+    result = await db.execute(stmt, execution_options=where.execution_options)
     rows = [dict(row._mapping) for row in result.all()]
     has_more = len(rows) > limit
     rows = rows[:limit]
@@ -826,7 +829,7 @@ async def _exact_total(
     # The table comes from quote_table and filters bind values to validated columns.
     # codeql[py/sql-injection]
     stmt = where.bind(text(f"SELECT COUNT(*) FROM {quoted} t {where.sql}"))
-    total = await db.scalar(stmt)
+    total = await db.scalar(stmt, execution_options=where.execution_options)
     if key is not None:
         _EXACT_TOTALS[key] = total
     return total

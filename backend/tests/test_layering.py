@@ -1278,7 +1278,7 @@ def test_decomposed_service_modules_stay_within_size_budgets() -> None:
         # Pointer reads sit beside the detail query that shares them; the row
         # browser's page, count, label-filter and box SQL share its projection, and
         # its NULLS LAST keyset also pages the aggregate feature list.
-        "backend/app/modules/catalog/datasets/domain/service_query.py": 789,
+        "backend/app/modules/catalog/datasets/domain/service_query.py": 792,
         # Delete decides drop or detach for the live relation under its lock.
         "backend/app/modules/catalog/datasets/domain/service_lifecycle.py": 545,
         # Chat splits retain tool execution, per-call access and result-serialization
@@ -1349,7 +1349,7 @@ _OPEN_CORE_SIZE_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/maps/style_sanitizers.py": 151,
     "backend/app/modules/catalog/maps/router_assets.py": 207,
     "backend/app/modules/catalog/maps/router_sharing.py": 581,
-    "backend/app/modules/catalog/search/query_params.py": 232,
+    "backend/app/modules/catalog/search/query_params.py": 244,
     "backend/app/modules/catalog/search/router_saved.py": 113,
     # Lists the keys of an account and why each stopped. The infrastructure view
     # adds the worker probe to the shared health probes.
@@ -1402,7 +1402,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/db/tenant_adoption.py": 1233,
     # CQL2 parsing, its depth limit, feature-filter validation, record-filter literal
     # handling and the requester's spatial extent share one pygeofilter AST.
-    "backend/app/standards/ogc/filtering.py": 1443,
+    "backend/app/standards/ogc/filtering.py": 1614,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
     "backend/app/modules/auth/router.py": 1589,
@@ -1518,7 +1518,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/modules/catalog/datasets/domain/models.py": 1011,
     # Analysis validation, bounded execution and fenced registration share one task
     # lifecycle.
-    "backend/app/processing/analysis/tasks.py": 1441,
+    "backend/app/processing/analysis/tasks.py": 1443,
     # Every credential lane resolves here, with each key scope's route rule and
     # the pending password change refused at the one chokepoint, and the
     # per-account preview slot every preview route holds.
@@ -1575,7 +1575,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # extension's. Updates read the old values of the columns they write
     # under the same row lock as the prior envelope, compared and cut in SQL.
     # The row browser imports version checks through this service.
-    "backend/app/modules/catalog/features/service.py": 2143,
+    "backend/app/modules/catalog/features/service.py": 2146,
     # Dataset visibility, the VRT member counts and extents each requester may
     # see, which groups or accounts can't read a dataset, as stored or as a
     # publish plans it, and whether one dataset's readers reach past another's,

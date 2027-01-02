@@ -17,6 +17,7 @@ from sqlalchemy import BindParameter, text
 from sqlalchemy.exc import DataError, DBAPIError, InternalError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
+from app.core.db.compiled_cache import UNCACHED
 from app.core.db.sqlstate import is_operational, sqlstate
 from app.core.db.tenant_schema import tenant_data_schema, tenant_reader_role
 from app.core.db.tenant_session import current_tenant_var
@@ -376,7 +377,8 @@ async def _execute_limited(
             text(
                 # codeql[py/sql-injection] running a whole statement is the sandbox's job; callers pass validate_sql output or server-built SQL, run in a READ ONLY transaction under statement_timeout
                 _limited_sql(sql, fetch_limit, max_result_bytes, token, weights)
-            ).bindparams(*binds)
+            ).bindparams(*binds),
+            execution_options=UNCACHED,
         )
     if weights is None:
         # The statement ran although it could not be described, so its

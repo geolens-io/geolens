@@ -316,7 +316,11 @@ def sync_detailed(
         offset (int | Unset): Pagination offset Default: 0.
         limit (int | Unset): Page size. Values above the maximum (200) are clamped to it rather
             than rejected, per OGC API Features Core /req/core/fc-limit-response-1(C). Default: 10.
-        filter_ (None | str | Unset): CQL2 filter expression
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -431,7 +435,11 @@ def sync(
         offset (int | Unset): Pagination offset Default: 0.
         limit (int | Unset): Page size. Values above the maximum (200) are clamped to it rather
             than rejected, per OGC API Features Core /req/core/fc-limit-response-1(C). Default: 10.
-        filter_ (None | str | Unset): CQL2 filter expression
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -541,7 +549,11 @@ async def asyncio_detailed(
         offset (int | Unset): Pagination offset Default: 0.
         limit (int | Unset): Page size. Values above the maximum (200) are clamped to it rather
             than rejected, per OGC API Features Core /req/core/fc-limit-response-1(C). Default: 10.
-        filter_ (None | str | Unset): CQL2 filter expression
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..
@@ -654,7 +666,11 @@ async def asyncio(
         offset (int | Unset): Pagination offset Default: 0.
         limit (int | Unset): Page size. Values above the maximum (200) are clamped to it rather
             than rejected, per OGC API Features Core /req/core/fc-limit-response-1(C). Default: 10.
-        filter_ (None | str | Unset): CQL2 filter expression
+        filter_ (None | str | Unset): CQL2 filter expression. It can nest at most 50 levels, where
+            a run of `AND`s or `OR`s counts as one, and test the geometry at most 20 times. CQL2 text
+            takes a geometry collection nested at most 5 levels; CQL2 JSON takes none. In CQL2 JSON, a
+            timestamp is a full date, such as `2026-05-01`, or a date and time, such as
+            `2026-05-01T12:00:00Z`.
         filter_lang (str | Unset): Filter language: cql2-text or cql2-json Default: 'cql2-text'.
         datetime_ (None | str | Unset): OGC datetime interval: instant, start/end, ../end,
             start/..

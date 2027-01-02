@@ -1,7 +1,9 @@
 """The cluster tile route clusters only the points a CQL2 ``filter`` keeps."""
 
 import json
+import time
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from httpx import AsyncClient
@@ -13,6 +15,15 @@ from app.processing.tiles.cluster_filter import validated_digest
 from app.processing.tiles.router import _cluster_cache_table_key
 
 from tests.factories import get_user_id
+from tests.test_cql2_malformed_input import (  # noqa: F401
+    _BAD_BBOXES,
+    _BUDGET_S,
+    _FRACTIONS,
+    _at_the_limits,
+    _bbox_filters,
+    _fraction_stamps,
+    cpu_budget,
+)
 from tests.test_tile_mixed_case_columns import _keys_and_strings
 
 pytest_plugins = ["tests.test_tiles"]
@@ -335,6 +346,11 @@ async def test_the_route_keys_filtered_tiles_apart_from_unfiltered(
         (_cmp("<", "ts", "2003-06-01"), "3"),
         (_cmp("<", "ts", "2003-06-01T00:00:00Z"), "3"),
         (_cmp("<", "ts", "2001-01-01 06:30:00"), None),
+        (_cmp("<", "ts", "2003-06-01t00:00:00z"), "3"),
+        (_cmp("<=", "ts", "2003-01-01T02:00:00+02:00"), "3"),
+        (_cmp("<=", "ts", "2003-01-01T02:00:00 +02:00"), "3"),
+        (_cmp("<=", "ts", "2003-01-01 02:00:00 +0300"), "2"),
+        (_cmp("<=", "ts", "2003-01-01 00:00:00 Z"), "3"),
         (
             {
                 "op": "<",
@@ -368,3 +384,79 @@ async def test_plain_string_dates_are_typed_by_the_server(
     client, cluster_table, flt, expected
 ):
     assert await _cluster_count(client, cluster_table, flt) == expected
+
+
+@pytest.mark.parametrize("fraction", _FRACTIONS)
+async def test_a_fraction_before_the_offset_reads_as_the_same_instant(
+    client, cluster_table, test_db_session, fraction
+):
+    await test_db_session.execute(
+        text(f"UPDATE data.{cluster_table} SET ts = :instant WHERE name = 'a'"),
+        {"instant": datetime(2021, 6, 15, 12, 34, 56, _FRACTIONS[fraction], UTC)},
+    )
+    await test_db_session.commit()
+
+    for stamp in _fraction_stamps(fraction):
+        for literal in (stamp, {"timestamp": stamp}):
+            flt = _cmp("=", "ts", literal)
+            assert await _cluster_count(client, cluster_table, flt) == "3", literal
+
+
+# The cluster route takes CQL2 JSON of at most 4,096 characters.
+_JSON_AT_THE_LIMITS = {
+    name: expr
+    for name, (lang, expr) in _at_the_limits(4_096).items()
+    if lang == "cql2-json"
+}
+
+
+@pytest.mark.parametrize("name", _JSON_AT_THE_LIMITS)
+async def test_a_filter_at_the_limits_is_answered_promptly(
+    client,
+    cluster_table,
+    cpu_budget,  # noqa: F811
+    name,
+):
+    started = time.process_time()
+    resp = await client.get(
+        f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf",
+        params={"filter": _JSON_AT_THE_LIMITS[name]},
+    )
+
+    assert resp.status_code == 400, resp.text
+    assert time.process_time() - started < _BUDGET_S
+
+
+@pytest.mark.parametrize("bbox", _BAD_BBOXES)
+async def test_a_bbox_that_isnt_finite_numbers_is_a_400(client, cluster_table, bbox):
+    for expr in _bbox_filters(_BAD_BBOXES[bbox]).values():
+        resp = await client.get(
+            f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf", params={"filter": expr}
+        )
+        assert resp.status_code == 400, resp.text
+        assert "a bbox takes four or six finite numbers" in resp.text
+
+
+@pytest.mark.parametrize(
+    "flt",
+    [
+        '{"op":"=","args":[{"property":[1]},"a"]}',
+        '{"op":"=","args":["a",{"property":{"a":1}}]}',
+        '{"op":"=","args":[{"property":{"a":1}},1]}',
+        '{"op":"=","args":[{"property":[]},1]}',
+        '{"op":"in","args":[{"property":{"a":1}},[1]]}',
+        '{"op":"in","args":[{"property":[]},[1]]}',
+        '{"op":"isNull","args":[{"property":{"a":1}}]}',
+        '{"op":"isNull","args":[{"property":[]}]}',
+        '{"op":"s_intersects","args":[{"property":"name"},{"type":"Point","coordinates":'
+        + "[" * 1_900
+        + "]" * 1_900
+        + "}]}",
+    ],
+)
+async def test_a_filter_the_walks_cant_read_is_a_400(client, cluster_table, flt):
+    resp = await client.get(
+        f"/tiles/clusters/data.{cluster_table}/0/0/0.pbf", params={"filter": flt}
+    )
+
+    assert resp.status_code == 400, resp.text

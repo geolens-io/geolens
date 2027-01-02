@@ -4,6 +4,7 @@ The filter uses the CQL2 parser and column whitelist the OGC items ``filter``
 uses, so it reads only live attribute columns and carries every value as a bind.
 """
 
+import contextlib
 import hashlib
 import json
 import re
@@ -43,6 +44,20 @@ def _parse(raw: str) -> Any:
     return parse_feature_cql2(raw, "cql2-json")
 
 
+@contextlib.contextmanager
+def _unreadable_filter_is_400():
+    """Answer 400 for JSON whose depth or member types the walks here can't take."""
+    from fastapi import HTTPException, status
+
+    try:
+        yield
+    except (TypeError, RecursionError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid CQL2 expression: the filter can't be read",
+        ) from exc
+
+
 def validated_digest(raw: str | None) -> str | None:
     """A cache-key digest of ``raw`` that ignores key order and spacing.
 
@@ -51,12 +66,13 @@ def validated_digest(raw: str | None) -> str | None:
     if raw is None:
         return None
     _parse(raw)
-    canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":"))
+    with _unreadable_filter_is_400():
+        canonical = json.dumps(json.loads(raw), sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode()).hexdigest()[:16]
 
 
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_OFFSET = re.compile(r"(Z|[+-]\d\d(:?\d\d)?)$")
+_OFFSET = re.compile(r"([Zz]|[+-]\d\d(:?\d\d)?)$")
 _COMPARISONS = {"=", "<>", "<", ">", "<=", ">="}
 
 
@@ -65,8 +81,8 @@ def _typed_literal(value: Any, pg_type: str) -> Any:
         return value
     if pg_type == "date":
         return {"date": value} if _DATE.fullmatch(value) else value
-    stamp = value.strip().replace(" ", "T", 1)
-    if "T" not in stamp:
+    stamp = value.strip()
+    if _DATE.fullmatch(stamp):
         stamp += "T00:00:00"
     if pg_type == "timestamp with time zone" and not _OFFSET.search(stamp):
         stamp += "Z"
@@ -84,25 +100,24 @@ def _type_temporal_literals(node: Any, types: dict[str, str]) -> Any:
         return node
     out = {k: _type_temporal_literals(v, types) for k, v in node.items()}
     args = out.get("args")
-    if (
+    swapped = (
         out.get("op") in _COMPARISONS
         and isinstance(args, list)
         and len(args) == 2
         and not (isinstance(args[0], dict) and "property" in args[0])
         and isinstance(args[1], dict)
         and "property" in args[1]
-    ):
-        out["args"] = _type_temporal_literals({**out, "args": args[::-1]}, types)[
-            "args"
-        ][::-1]
-        return out
+    )
+    if swapped:
+        args = args[::-1]
     if not isinstance(args, list) or not args or not isinstance(args[0], dict):
         return out
     pg_type = types.get(args[0].get("property"), "")
     if not (pg_type == "date" or pg_type.startswith("timestamp")):
         return out
     if out.get("op") in _COMPARISONS | {"between"}:
-        out["args"] = [args[0]] + [_typed_literal(a, pg_type) for a in args[1:]]
+        typed = [args[0]] + [_typed_literal(a, pg_type) for a in args[1:]]
+        out["args"] = typed[::-1] if swapped else typed
 
     elif out.get("op") == "in" and len(args) == 2 and isinstance(args[1], list):
         out["args"] = [args[0], [_typed_literal(a, pg_type) for a in args[1]]]
@@ -155,8 +170,9 @@ async def compile_filter(
     )
     if tile_columns is not None:
         queryables = {k: v for k, v in queryables.items() if k in set(tile_columns)}
-    typed = _type_temporal_literals(json.loads(raw), queryables)
-    where_sql, binds = compile_feature_cql2_ast(_parse(json.dumps(typed)), queryables)
+    with _unreadable_filter_is_400():
+        typed = json.dumps(_type_temporal_literals(json.loads(raw), queryables))
+    where_sql, binds = compile_feature_cql2_ast(_parse(typed), queryables)
     position = {
         bind.key: FIRST_FILTER_PARAM + index for index, bind in enumerate(binds)
     }
