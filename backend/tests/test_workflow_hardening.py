@@ -71,6 +71,23 @@ def test_release_job_runs_only_for_a_tag_push_smoke():
     assert "github.event.workflow_run.conclusion == 'success'" in condition
 
 
+def test_a_timed_out_notes_job_stops_neither_the_release_nor_the_aliases():
+    """A timeout cancels the job, and the implicit success() skips dependents."""
+    jobs = _load(WORKFLOWS / "release.yml")["jobs"]
+    assert jobs["release"]["if"].split(" && ") == [
+        "!cancelled()",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "needs.promote.result == 'success'\n",
+    ]
+    assert jobs["aliases"]["if"].split(" && ") == [
+        "!cancelled()",
+        "needs.release.result == 'success'",
+        "needs.promote.outputs.state != 'repair'",
+        "!contains(github.event.workflow_run.head_branch, '-')\n",
+    ]
+
+
 def _step(steps: list[dict[str, Any]], name: str) -> int:
     return next(i for i, step in enumerate(steps) if step.get("name") == name)
 
@@ -135,11 +152,21 @@ def test_install_script_provenance_cannot_stop_a_release():
 
     # A runner fetches every action a job uses before its first step, so an
     # attest action here could stop the release before it was created.
-    assert set(jobs) == {"classify", "promote", "release", "aliases", "verify"}
+    assert set(jobs) == {
+        "classify",
+        "promote",
+        "notes",
+        "release",
+        "aliases",
+        "verify",
+    }
     assert jobs["classify"]["permissions"] == {"actions": "read", "contents": "write"}
     assert jobs["promote"]["permissions"] == {"contents": "read", "packages": "write"}
     assert jobs["aliases"]["permissions"] == {"contents": "read", "packages": "write"}
     assert "permissions" not in jobs["verify"]
+    # The notes job inherits these, so it can only read.
+    assert "permissions" not in jobs["notes"]
+    assert _load(WORKFLOWS / "release.yml")["permissions"] == {"contents": "read"}
     assert all(
         "attestations" not in job.get("permissions", {})
         for key, job in jobs.items()
@@ -585,7 +612,7 @@ def test_smoke_is_bound_to_the_successful_publish_attempt():
     assert workflow[True]["workflow_run"]["workflows"] == ["Publish Images"]
     assert workflow["concurrency"]["group"] == "geolens-release"
     jobs = workflow["jobs"]
-    assert jobs["release"]["needs"] == "promote"
+    assert set(jobs["release"]["needs"]) == {"promote", "notes"}
     assert set(jobs["aliases"]["needs"]) == {"release", "promote"}
     assert jobs["promote"]["needs"] == "classify"
     assert "github.event.workflow_run.event == 'push'" in jobs["classify"]["if"]
@@ -601,3 +628,208 @@ def test_smoke_is_bound_to_the_successful_publish_attempt():
     )
     assert artifact["run-id"] == "${{ env.SMOKE_RUN }}"
     assert artifact["name"] == "smoked-${{ env.SMOKE_ATTEMPT }}"
+
+
+def test_only_the_read_only_notes_job_runs_the_tagged_script():
+    jobs = _load(WORKFLOWS / "release.yml")["jobs"]
+    notes = jobs["notes"]
+    assert "secrets." not in str(notes) and "github.token" not in str(notes)
+    assert notes["continue-on-error"] is True
+    assert notes["steps"][0]["with"] == {
+        "persist-credentials": False,
+        "ref": "refs/tags/${{ env.TAG }}",
+    }
+
+    steps = jobs["release"]["steps"]
+    runs = "\n".join(step.get("run", "") for step in steps)
+    assert not re.search(r"\bpython3?\b|\b(ba)?sh scripts/", runs)
+    # With no run-id or token, the artifact can only come from this run.
+    [download] = [s for s in steps if "download-artifact@" in s.get("uses", "")]
+    assert download["continue-on-error"] is True
+    artifact = "release-text-${{ github.run_attempt }}"
+    assert notes["steps"][2]["with"]["name"] == artifact
+    assert download["with"] == {
+        "name": artifact,
+        "path": "${{ runner.temp }}/release-text",
+    }
+    used = set(re.findall(r"release-text/([\w.-]+)", runs))
+    assert used == {"notes.md", "email.md", "decision"}
+
+
+@pytest.mark.parametrize(("smoked", "rendered"), [(SHA, True), ("b" * 40, False)])
+def test_notes_job_runs_only_the_smoked_commits_script(tmp_path, smoked, rendered):
+    step = _named_step("release.yml", "notes", "Write the text from the smoked commit")
+    proc = _run_step(
+        step,
+        tmp_path,
+        {"git": f"echo {SHA}", "python3": 'echo "$@" > ran'},
+        TAG="v1.2.3",
+        SMOKED_SHA=smoked,
+        RUNNER_TEMP=str(tmp_path),
+    )
+    assert proc.returncode == (0 if rendered else 1), proc.stdout + proc.stderr
+    assert (tmp_path / "ran").exists() is rendered
+    if rendered:
+        assert (tmp_path / "ran").read_text().split() == [
+            "scripts/render_release_text.py",
+            "v1.2.3",
+            REPO,
+            f"{tmp_path}/release-text",
+        ]
+
+
+def _release_text(tmp_path: Path, **files: str) -> None:
+    """The files the notes job hands to the release job."""
+    folder = tmp_path / "release-text"
+    folder.mkdir()
+    for name, text in files.items():
+        (folder / name.replace("_", ".")).write_text(text)
+
+
+@pytest.mark.parametrize(
+    ("section", "rendered", "expected", "warning"),
+    [
+        ("- [a](A.md)", "- [a](https://x/A.md)", "- [a](https://x/A.md)", None),
+        ("- [a](A.md)", None, "- [a](A.md)", "Release notes have relative links"),
+        (
+            "- [a](A.md)",
+            "x" * 120_001,
+            "- [a](A.md)",
+            "Release notes have relative links",
+        ),
+        ("", None, "> **Note**", "Release notes fell back to git log"),
+    ],
+    ids=["rendered", "notes-job-failed", "too-large", "no-section"],
+)
+def test_release_notes_use_the_rendered_section(
+    tmp_path, section, rendered, expected, warning
+):
+    step = _named_step("release.yml", "release", "Generate release notes")
+    run = step["run"].replace("${{ steps.prev.outputs.tag }}", "v1.2.2")
+    (tmp_path / "CHANGELOG.md").write_text(f"## [1.2.3]\n{section}\n## [1.2.2]\n")
+    _release_text(tmp_path, **({"notes_md": rendered} if rendered else {}))
+    proc = _run_step(
+        {**step, "run": run},
+        tmp_path,
+        {"git": 'echo "- feat: a"', "gh": "echo '**Full Changelog**: https://x'"},
+        TAG="v1.2.3",
+        RUNNER_TEMP=str(tmp_path),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    published = (tmp_path / "release-notes.md").read_text()
+    assert published.startswith(expected), published
+    assert published.endswith("\n**Full Changelog**: https://x\n")
+    assert re.findall(r"::warning title=([^:]*)::", proc.stdout) == (
+        [warning] if warning else []
+    )
+
+
+FALLBACK = "> **Note**\n> Commit subjects.\n"
+CURATED = "### Fixed\n\n- A curated entry.\n"
+DIGEST = "Short lead.\n\n{{ subscribe_form }}\n"
+
+
+@pytest.mark.parametrize(
+    ("rendered", "status", "body", "reported"),
+    [
+        (
+            {"decision": "send\n", "email_md": DIGEST},
+            "scheduled",
+            DIGEST,
+            "scheduled",
+        ),
+        (
+            {"decision": "skip\n"},
+            None,
+            None,
+            "skipped (patch release with no security fix)",
+        ),
+        ({"decision": "draft\n", "notes": FALLBACK}, "draft", FALLBACK, "drafted"),
+        ({}, "draft", CURATED, "drafted"),
+        ({"email_md": DIGEST}, "draft", CURATED, "drafted"),
+        ({"decision": "send it\n", "email_md": DIGEST}, "draft", CURATED, "drafted"),
+        (
+            {"decision": "send\nskip\n", "email_md": DIGEST},
+            "draft",
+            CURATED,
+            "drafted",
+        ),
+        (
+            {"decision": "send" + "\n" * 20 + "x" * 1_000_000, "email_md": DIGEST},
+            "draft",
+            CURATED,
+            "drafted",
+        ),
+        (
+            {"decision": "send\n", "email_md": DIGEST, "notes": FALLBACK},
+            "draft",
+            DIGEST,
+            "drafted",
+        ),
+        ({"decision": "send\n"}, None, None, "FAILED"),
+        ({"decision": "send\n", "email_md": " \n"}, None, None, "FAILED"),
+        ({"decision": "send\n", "email_md": "x" * 20_001}, None, None, "FAILED"),
+    ],
+    ids=[
+        "send",
+        "skip",
+        "fallback-draft",
+        "notes-job-failed",
+        "no-decision",
+        "unknown-word",
+        "two-words",
+        "oversized-decision",
+        "send-with-fallback-notes",
+        "no-email",
+        "blank-email",
+        "oversized-email",
+    ],
+)
+def test_release_email_is_the_digest_or_a_draft_or_none(
+    tmp_path, rendered, status, body, reported
+):
+    _require_jq()
+    step = _named_step(
+        "release.yml", "release", "Notify downstream targets of the release"
+    )
+    _release_text(tmp_path, **{k: v for k, v in rendered.items() if k != "notes"})
+    (tmp_path / "release-notes.md").write_text(rendered.get("notes", CURATED))
+    posted = tmp_path / "newsletter.json"
+    curl = f"""
+while [ $# -gt 0 ]; do [ "$1" = -o ] && out=$2; [ "$1" = POST ] && post=1; shift; done
+if [ -n "$post" ]; then echo '{{"id": "e1"}}' > "$out"
+elif [ -f "{posted}" ]; then
+  echo '{{"results": [{{"id": "e1", "subject": "GeoLens v1.2.3", "status": "scheduled"}}]}}' > "$out"
+else echo '{{"results": []}}' > "$out"; fi
+printf 200"""
+    proc = _run_step(
+        step,
+        tmp_path,
+        {"gh": "echo v1.2.3", "curl": curl, "date": "echo 2027-01-03T00:00:00Z"},
+        TAG="v1.2.3",
+        RUNNER_TEMP=str(tmp_path),
+        BUTTONDOWN_API_KEY="stub",
+        DEPLOY_DISPATCH_APP_CLIENT_ID="",
+        SITE_DISPATCH_TOKEN="",
+        EXAMPLES_DISPATCH_TOKEN="",
+    )
+    assert proc.returncode == (reported == "FAILED"), proc.stdout + proc.stderr
+    assert f"newsletter: {reported}" in (tmp_path / "summary").read_text()
+    if status is None:
+        title = (
+            "::warning title=Newsletter not created::"
+            if reported == "FAILED"
+            else "::notice title=No newsletter for this release::"
+        )
+        assert title in proc.stdout
+        assert not posted.exists()
+        return
+    assert "head -c 16 " in step["run"]
+    known = rendered.get("decision") in ("send\n", "draft\n")
+    assert ("Newsletter decision unreadable" in proc.stdout) is not known
+    email = json.loads(posted.read_text())
+    assert email["subject"] == "GeoLens v1.2.3"
+    assert email["status"] == status
+    assert ("publish_date" in email) is (status == "scheduled")
+    assert email["body"].startswith(body)
+    assert email["body"].endswith("{{ subscribe_form }}\n")

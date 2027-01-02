@@ -115,6 +115,7 @@ Wired into the `Makefile` / `package.json`, not run by operators directly:
 | `previous-release-compat.sh` | Boot a published release's api and worker (default: the newest release and the newest of the minor line before it), upgrade the schema to this tree's heads under them, then read a dataset, ingest one and list datasets. CI's Previous-Release Compatibility job; run it locally before tagging (needs docker, uv and free ports, and pulls the release images) |
 | `bump_version.py` | Rewrite every version site in one pass (`make bump VERSION=X.Y.Z`) |
 | `check_version_coherence.py` | Assert every version site and the CHANGELOG headers agree (`make version-check`) |
+| `render_release_text.py` | Write a release's GitHub notes and its short email from its CHANGELOG section (Release workflow) |
 | `check_docs_contract.py` | Validate `docs-contract.json` against the repo and scan public READMEs for its forbidden wording (CI) |
 | `check_env_doc_drift.py` | Keep Settings, Compose, the installer and `.env.example` aligned (`make env-doc-check`) |
 | `check_suppressed_alerts.py` | Dismiss open CodeQL alerts that are suppressed in source and fail if a dismissal fails (CodeQL workflow) |

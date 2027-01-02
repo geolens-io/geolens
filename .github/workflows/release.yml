@@ -91,10 +91,45 @@ jobs:
           printf '%s\n' "$MANIFEST" > image-digests.json
           python3 scripts/release_images.py version
 
+  # Runs the tagged commit's script here because this job has only a read-only
+  # token and no secrets. The release job, which can write, takes the files as
+  # data. If this job fails or times out, the release still publishes, with the
+  # notes' links left relative and the email left as a draft. GitHub cancels a
+  # job that times out, which continue-on-error doesn't cover, so release and
+  # aliases use !cancelled() and name the jobs they depend on.
+  notes:
+    name: Write the release notes and email
+    needs: promote
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          ref: refs/tags/${{ env.TAG }}
+
+      - name: Write the text from the smoked commit
+        if: needs.promote.outputs.state != 'repair'
+        run: |
+          if [ "$(git rev-parse HEAD)" != "${SMOKED_SHA}" ]; then
+            echo "::error::${TAG} no longer points at the smoked commit ${SMOKED_SHA}"
+            exit 1
+          fi
+          python3 scripts/render_release_text.py "$TAG" "$GITHUB_REPOSITORY" "$RUNNER_TEMP/release-text"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
+        if: needs.promote.outputs.state != 'repair'
+        with:
+          name: release-text-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-text
+          if-no-files-found: ignore
+
   release:
     name: Create GitHub Release
-    needs: promote
+    needs: [promote, notes]
     if: >
+      !cancelled() &&
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       needs.promote.result == 'success'
@@ -131,6 +166,14 @@ jobs:
         run: |
           printf '%s\n' "$MANIFEST" | jq -e --arg tag "$TAG" --arg sha "$SMOKED_SHA" \
             'select(.tag == $tag and .sha == $sha)' > image-digests.json
+
+      - name: Download the release notes and email
+        if: needs.promote.outputs.state != 'repair'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release-text-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-text
 
       - name: Get previous tag
         if: needs.promote.outputs.state != 'repair'
@@ -192,6 +235,15 @@ jobs:
 
           # Write to file to preserve newlines
           echo "$NOTES" > release-notes.md
+          # The notes job's copy of the section has absolute links. It writes
+          # none for the fallback above. GitHub refuses a release body over
+          # 125,000 characters, and the credits below still have to fit.
+          RENDERED="$RUNNER_TEMP/release-text/notes.md"
+          if [ -s "$RENDERED" ] && [ "$(wc -c < "$RENDERED")" -le 120000 ]; then
+            cp "$RENDERED" release-notes.md
+          elif [ "${NOTES#> \*\*Note\*\*}" = "$NOTES" ]; then
+            echo "::warning title=Release notes have relative links::The notes job produced no usable text for ${TAG}, so links to repository files are dead on the release page."
+          fi
 
           # Append contributor credits from GitHub's auto-generated notes: the
           # "New Contributors" section (first-time contributors) and the
@@ -487,12 +539,36 @@ jobs:
             failed=1
           fi
 
-          # Draft the release-notes newsletter. DRAFT on purpose: this removes
-          # the "remember it exists" problem, which is the one that actually
-          # bit, without putting unreviewed copy in front of subscribers.
+          # Create the release email. The notes job decides with one exact
+          # word, and anything else leaves the full notes as a draft. A blank
+          # email, or one far larger than its 200-word digest, creates nothing.
+          EMAIL="$RUNNER_TEMP/release-text/email.md"
+          # Newlines become spaces so that padding can't hide text past the
+          # 16 bytes read.
+          DECISION=$(head -c 16 "$RUNNER_TEMP/release-text/decision" 2>/dev/null | tr '\n' ' ' || true)
+          DECISION="${DECISION% }"
+          case "$DECISION" in
+            skip|draft) ;;
+            send)
+              if ! grep -q '[^[:space:]]' "$EMAIL" || [ "$(wc -c < "$EMAIL")" -gt 20000 ]; then
+                DECISION=failed
+              fi
+              ;;
+            *)
+              echo "::warning title=Newsletter decision unreadable::The notes job left no usable decision for ${TAG}, so its email can only be a draft of the full notes."
+              DECISION=draft
+              ;;
+          esac
           if [ -z "$BUTTONDOWN_API_KEY" ]; then
             echo "::notice title=Newsletter not drafted::BUTTONDOWN_API_KEY is not configured, so no release-notes email was drafted for ${TAG}. Add it as a repository secret (Buttondown -> Settings -> Programming) to enable this."
             summary "newsletter: skipped (no BUTTONDOWN_API_KEY)"
+          elif [ "$DECISION" = "failed" ]; then
+            echo "::warning title=Newsletter not created::The notes job produced no usable email for ${TAG}, so none was created. The release itself published fine; write the email by hand per the release runbook."
+            summary "newsletter: FAILED for ${TAG} (no usable text from the notes job)"
+            failed=1
+          elif [ "$DECISION" = "skip" ]; then
+            echo "::notice title=No newsletter for this release::${TAG} is a patch release with no security fix, so no release email was created."
+            summary "newsletter: skipped (patch release with no security fix)"
           else
             SUBJECT="GeoLens ${TAG}"
             # A re-run of this workflow must not leave a second draft. The API's
@@ -528,20 +604,22 @@ jobs:
               echo "::notice title=Newsletter already exists::A Buttondown email titled \"${SUBJECT}\" already exists (draft, scheduled, or sent), so this run did not create another."
               summary "newsletter: already exists for ${TAG}"
             else
-              # release-notes.md is the curated CHANGELOG section this job
-              # already built for the GitHub Release body.
-              {
-                cat release-notes.md
-                printf '\n[Release notes on GitHub](https://github.com/%s/releases/tag/%s)\n' "${GITHUB_REPOSITORY}" "${TAG}"
-                # Buttondown renders this only on the web/archive page, never
-                # in the copies subscribers receive; it also clears the
-                # "consider adding a subscribe form" pre-send warning.
-                printf '\n{{ subscribe_form }}\n'
-              } > newsletter.md
-              # Curated notes are safe to send unreviewed; commit-subject
-              # fallback notes (the '> **Note**' banner above) are not — those
-              # stay a draft for a human rewrite, never a scheduled send.
-              if grep -qF '> **Note**' newsletter.md; then
+              if [ "$DECISION" = "send" ]; then
+                cp "$EMAIL" newsletter.md
+              else
+                {
+                  cat release-notes.md
+                  printf '\n[Release notes on GitHub](https://github.com/%s/releases/tag/%s)\n' "${GITHUB_REPOSITORY}" "${TAG}"
+                  # Buttondown renders this only on the web/archive page, never
+                  # in the copies subscribers receive; it also clears the
+                  # "consider adding a subscribe form" pre-send warning.
+                  printf '\n{{ subscribe_form }}\n'
+                } > newsletter.md
+              fi
+              # A digest of the curated section is safe to send unreviewed.
+              # Commit-subject fallback notes (the '> **Note**' banner above)
+              # are not, so those stay a draft for a rewrite.
+              if [ "$DECISION" != "send" ] || grep -qF '> **Note**' release-notes.md newsletter.md; then
                 NEWSLETTER_STATUS="draft"
                 PUBLISH_DATE=""
               elif [ "$LOOKUP_OK" = "0" ]; then
@@ -704,7 +782,11 @@ jobs:
   aliases:
     name: Update stable image aliases
     needs: [promote, release]
-    if: needs.promote.outputs.state != 'repair' && !contains(github.event.workflow_run.head_branch, '-')
+    if: >
+      !cancelled() &&
+      needs.release.result == 'success' &&
+      needs.promote.outputs.state != 'repair' &&
+      !contains(github.event.workflow_run.head_branch, '-')
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
