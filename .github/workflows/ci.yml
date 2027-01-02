@@ -1291,6 +1291,10 @@ jobs:
       - name: Check the CHANGELOG compare links
         run: python scripts/tests/test-changelog-links.py
 
+      # release.yml runs this script only after a tag is pushed.
+      - name: Check the release notes and email text
+        run: python scripts/tests/test-render-release-text.py
+
   # ---------- docs contract ----------
   # Enforce docs-contract.json: validates the contract against install.sh +
   # pyproject (so it can't drift from the binaries) and scans the READMEs for

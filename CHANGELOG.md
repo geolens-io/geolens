@@ -14,6 +14,8 @@ and releases use semantic versioning.
   new map whose key another map takes while it is being published now answers
   `A050` ("This map key is already in use.") instead of `A099`, which said to
   try again.
+- Release emails are now a short summary with links to the full notes. They go
+  out for minor and security releases only.
 
 ## [1.38.1] - 2027-01-02
 

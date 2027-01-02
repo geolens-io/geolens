@@ -111,7 +111,11 @@ commit:
    `image-rebuild.yml` in `geolens-io/geolens-deploy` for marketplace images.
    Check the **Release dispatches** summary for skipped or failed targets.
    Review the newsletter status there too. With Buttondown configured, the
-   workflow can schedule curated notes for delivery in 24 hours.
+   workflow schedules a short release email for delivery in 24 hours. It sends
+   one for each `X.Y.0` release and for any release with a `### Security`
+   entry. The paragraphs above the first `###` heading of the CHANGELOG section
+   are that email, cut at 200 words. Lead with what is new, then what to do
+   before upgrading. A security release says so in its first sentence.
    A missing token skips a target. Token creation or dispatch failures warn
    and fail the notification step. The release stays published.
 4. SDK, CLI and MCP server publishes (including the MCP Registry entry) pause
