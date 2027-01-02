@@ -35,6 +35,9 @@ and releases use semantic versioning.
   new map whose key another map takes while it is being published now answers
   `A050` ("This map key is already in use.") instead of `A099`, which said to
   try again.
+- The API no longer keeps the database statements of an export with a `where`
+  filter in memory after the export. Filters on catalog search, the OGC API,
+  table rows, aggregates and analysis already worked this way.
 
 ### Fixed
 

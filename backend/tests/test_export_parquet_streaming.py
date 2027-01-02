@@ -70,7 +70,7 @@ class _FakeDb:
     async def begin_nested(self):
         yield
 
-    async def stream(self, statement):
+    async def stream(self, statement, execution_options=None):
         return self.cursor
 
 
