@@ -2,13 +2,16 @@
 
 import math
 import re
+import time
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 import asyncpg
 import structlog
 
+from app.core.config import settings
 from app.platform.timestamptz_text import utc_timestamptz_text
+from app.processing.tiles.pool import TILE_POOL_COMMAND_TIMEOUT_SECONDS
 
 logger = structlog.stdlib.get_logger(__name__)
 
@@ -847,9 +850,26 @@ class RenderedTile(NamedTuple):
 
 
 async def _fetch_rendered_tile(
-    executor: asyncpg.Pool | asyncpg.Connection, query: str, *args: Any
+    executor: asyncpg.Pool | asyncpg.Connection,
+    query: str,
+    *args: Any,
+    keep_prepared: bool = True,
 ) -> RenderedTile | None:
-    row = await executor.fetchrow(query, *args)
+    """Run a tile query; ``keep_prepared=False`` leaves it in no statement cache."""
+    if keep_prepared:
+        row = await executor.fetchrow(query, *args)
+    elif isinstance(executor, asyncpg.Pool):
+        async with executor.acquire() as conn:
+            return await _fetch_rendered_tile(conn, query, *args, keep_prepared=False)
+    else:
+        # An empty name is PostgreSQL's unnamed statement, which the next one
+        # replaces. By default asyncpg names it and closes it only once the
+        # connection prepares something new.
+        started = time.monotonic()
+        statement = await executor.prepare(query, name="")
+        # One command timeout covers both steps, as it does for fetchrow above.
+        left = TILE_POOL_COMMAND_TIMEOUT_SECONDS - (time.monotonic() - started)
+        row = await statement.fetchrow(*args, timeout=left)
     if row is None or not row[0]:
         return None
     return RenderedTile(bytes(row[0]), bool(row[1]))
@@ -990,6 +1010,9 @@ async def get_cluster_tile(
             cluster_max_zoom,
             cluster_radius,
             *filter_params,
+            # A filter gives the query a shape of its own, rarely used again. An
+            # external pooler turns the statement cache off for every query.
+            keep_prepared=not filter_sql or settings.db_use_external_pooler,
         )
     except asyncpg.PostgresError as exc:
         if filter_sql:

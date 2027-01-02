@@ -1,16 +1,23 @@
 """The cluster tile route clusters only the points a CQL2 ``filter`` keeps."""
 
+import asyncio
 import json
 import time
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 
+import asyncpg
 import pytest
+from fastapi import HTTPException
 from httpx import AsyncClient
 from sqlalchemy import select, text
 
 from app.core.config import settings
 from app.modules.catalog.datasets.domain.models import Dataset, Record
+from app.processing.tiles import pool as pool_module
+from app.processing.tiles import service
 from app.processing.tiles.cluster_filter import validated_digest
 from app.processing.tiles.router import _cluster_cache_table_key
 
@@ -460,3 +467,138 @@ async def test_a_filter_the_walks_cant_read_is_a_400(client, cluster_table, flt)
     )
 
     assert resp.status_code == 400, resp.text
+
+
+@asynccontextmanager
+async def _one_connection_pool(monkeypatch, **options):
+    """A tile pool whose every request runs on the same connection."""
+    dsn = settings.test_database_url.replace("postgresql+asyncpg://", "postgresql://")
+    options = {"command_timeout": 10, **options}
+    async with asyncpg.create_pool(dsn=dsn, min_size=1, max_size=1, **options) as pool:
+        monkeypatch.setattr(pool_module, "_tile_pool", pool)
+        monkeypatch.setattr(
+            service, "TILE_POOL_COMMAND_TIMEOUT_SECONDS", options["command_timeout"]
+        )
+        monkeypatch.setattr("app.processing.tiles.router.get_tile_cache", lambda: None)
+        yield pool
+
+
+async def _prepared_tiles(executor) -> list[str]:
+    rows = await executor.fetch("SELECT statement FROM pg_prepared_statements")
+    return [sql for (sql,) in rows if "ST_AsMVT" in sql]
+
+
+async def test_a_filtered_tile_stays_prepared_on_no_connection(
+    client, cluster_table, monkeypatch
+):
+    async with _one_connection_pool(monkeypatch) as pool:
+        for terms in range(1, 5):
+            is_null = {"op": "isNull", "args": [{"property": "name"}]}
+            expr = {"op": "or", "args": [_cmp("=", "name", "a"), *[is_null] * terms]}
+            assert await _cluster_count(client, cluster_table, expr) == "3"
+            assert await _prepared_tiles(pool) == []
+
+        for _ in range(2):
+            assert await _cluster_count(client, cluster_table, None) == "5"
+        assert len(await _prepared_tiles(pool)) == 1
+
+
+@pytest.mark.parametrize(
+    ("filter_sql", "limit", "raised"),
+    [
+        ("name = yr", None, HTTPException),
+        ("1 / (yr - yr) = 1", None, HTTPException),
+        ("pg_sleep(30) IS NOT NULL", "command_timeout", TimeoutError),
+        ("pg_sleep(30) IS NOT NULL", "cancel", asyncio.CancelledError),
+    ],
+)
+async def test_a_filtered_tile_that_fails_leaves_the_connection_clean(
+    client, cluster_table, monkeypatch, filter_sql, limit, raised
+):
+    options = {"command_timeout": 1} if limit == "command_timeout" else {}
+    async with _one_connection_pool(monkeypatch, **options) as pool:
+        backend = await pool.fetchval("SELECT pg_backend_pid()")
+
+        started = time.monotonic()
+        request = asyncio.create_task(
+            service.get_cluster_tile(
+                pool, cluster_table, 0, 0, 0, filter_sql=filter_sql
+            )
+        )
+        # test-wait: the query has to be running on the server when it is cancelled
+        await asyncio.wait([request], timeout=1 if limit == "cancel" else None)
+        request.cancel()
+        with pytest.raises(raised):
+            await request
+        assert time.monotonic() - started < 10
+
+        assert pool.get_idle_size() == 1
+        assert await pool.fetchval("SELECT pg_backend_pid()") == backend
+        assert await _prepared_tiles(pool) == []
+        assert await _cluster_count(client, cluster_table, _cmp("=", "name", "a"))
+
+
+async def test_a_filtered_tile_has_one_time_limit(client, cluster_table, monkeypatch):
+    """A second's wait for a lock leaves the query half a second of its 1.5."""
+    async with _one_connection_pool(monkeypatch, command_timeout=1.5) as pool:
+        dsn = settings.test_database_url.replace("+asyncpg", "")
+        blocker = await asyncpg.connect(dsn)
+        try:
+            transaction = blocker.transaction()
+            await transaction.start()
+            await blocker.execute(
+                f"LOCK TABLE data.{cluster_table} IN ACCESS EXCLUSIVE MODE"
+            )
+            request = asyncio.create_task(
+                service.get_cluster_tile(
+                    pool,
+                    cluster_table,
+                    0,
+                    0,
+                    0,
+                    filter_sql="(SELECT pg_sleep(1)) IS NOT NULL",
+                )
+            )
+            # test-wait: the lock has to hold up the prepare for part of the limit
+            await asyncio.sleep(1)
+            await transaction.rollback()
+            with pytest.raises(TimeoutError):
+                await request
+        finally:
+            await blocker.close()
+
+
+async def test_a_filtered_tile_runs_in_the_callers_transaction_and_role(
+    client, cluster_table, monkeypatch
+):
+    async with _one_connection_pool(monkeypatch) as pool, pool.acquire() as conn:
+        login = await conn.fetchval("SELECT current_user")
+        async with conn.transaction():
+            await pool_module.set_tenant_role_for_tile_request(conn, None)
+            transaction = await conn.fetchval("SELECT pg_current_xact_id()::text")
+            tile = await service.get_cluster_tile(
+                pool,
+                cluster_table,
+                0,
+                0,
+                0,
+                filter_sql="current_user = $7 AND pg_current_xact_id()::text = $8",
+                filter_params=("geolens_reader", transaction),
+                conn=conn,
+            )
+            assert tile is not None
+            assert await conn.fetchval("SELECT current_user") == "geolens_reader"
+        assert await conn.fetchval("SELECT current_user") == login
+
+
+async def test_an_external_pooler_leaves_a_filtered_tile_to_fetchrow(monkeypatch):
+    monkeypatch.setattr(settings, "db_use_external_pooler", True)
+    conn = AsyncMock()
+    conn.fetchrow.return_value = (b"\x1a", False)
+
+    await service.get_cluster_tile(
+        None, "places", 0, 0, 0, filter_sql="yr = $7", filter_params=(1,), conn=conn
+    )
+
+    conn.fetchrow.assert_awaited_once()
+    conn.prepare.assert_not_called()

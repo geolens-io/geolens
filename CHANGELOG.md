@@ -35,12 +35,25 @@ and releases use semantic versioning.
   new map whose key another map takes while it is being published now answers
   `A050` ("This map key is already in use.") instead of `A099`, which said to
   try again.
+- The API no longer keeps the database statements of an export with a `where`
+  filter in memory after the export. Filters on catalog search, the OGC API,
+  table rows, aggregates and analysis already worked this way.
 
 ### Fixed
 
 - On a single-tenant server behind PgBouncer 1.20 or later in transaction mode,
   dataset exports now work in every format. Before, PgBouncer refused the
   statement timeout that all formats but GeoParquet sent as a connection option.
+- A filter with a geometry PostGIS can't use, such as a line with one point, now
+  gets a `400` from a dataset's table rows. An aggregate with a `bbox`, an
+  analysis with a mask layer, and saving an analysis that checks the layer's
+  size first now answer `422`. They answered `500` before. The message says the
+  filter's geometry is invalid.
+- A filtered cluster tile no longer leaves its database statement prepared on
+  the tile connection. Each new filter kept one there, up to 100 on a
+  connection.
+- Arithmetic in a catalog CQL2 filter now accepts `-9223372036854775808`, the
+  lowest `bigint` value. It was refused as out of range.
 
 ## [1.38.1] - 2027-01-02
 
@@ -58,9 +71,10 @@ CQL2 filters that 1.38.0 accepted get a `400`. See
   could use enough processor time or memory to make the API unavailable. The
   catalog routes take filters without a sign-in. This affects 1.2.0 to
   1.38.0. The server now checks a filter before it builds a query, limits what
-  one filter can ask for, and no longer keeps each filter's statement in
-  memory. Many filtered requests can still load the server, so keep a request
-  limit in front of a public instance.
+  one filter can ask for, and no longer keeps each filter's statement in the
+  API's statement cache. Clustered map tiles still keep up to 100 recent
+  statements on each tile connection. Many filtered requests can still load the
+  server, so keep a request limit in front of a public instance.
 
 ### Changed
 

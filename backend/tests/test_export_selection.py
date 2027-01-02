@@ -53,7 +53,7 @@ class _RecordingDb:
         self.count = count
         self.statements: list = []
 
-    async def execute(self, statement):
+    async def execute(self, statement, execution_options=None):
         self.statements.append(statement)
         return SimpleNamespace(scalar_one=lambda: self.count)
 
@@ -350,7 +350,7 @@ class _TableDb(_RecordingDb):
         self.types = types
         self.column_reads = 0
 
-    async def execute(self, statement):
+    async def execute(self, statement, execution_options=None):
         if "information_schema.columns" in str(statement):
             self.column_reads += 1
             found = statement.compile().params["schema"] == self.schema

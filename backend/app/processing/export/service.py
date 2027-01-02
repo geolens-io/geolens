@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.async_io import run_in_thread_draining
 from app.core.config import settings
 from app.core.csv_safety import numeric_column_names
+from app.core.db.compiled_cache import UNCACHED
 from app.processing.export.ogr import (
     FORMAT_MAP,
     KML_FORMATS,
@@ -344,7 +345,7 @@ async def reject_ill_typed_filter(
     await read_filter_strings_as_rendered(db)
     sql = f"EXPLAIN SELECT 1 FROM {_qtable(table_name, schema=schema)} t WHERE ({sql_for_text(safe_where)})"
     try:
-        await db.execute(text(sql))
+        await db.execute(text(sql), execution_options=UNCACHED)
     except DBAPIError as e:
         state = getattr(e.orig, "sqlstate", None) or getattr(
             e.orig.__cause__, "sqlstate", None

@@ -21,6 +21,7 @@ import uuid
 
 from asyncpg import BitString
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -81,6 +82,11 @@ _preview_slots = asyncio.Semaphore(_MAX_CONCURRENT_PREVIEWS)
 _GEOJSON_PRECISION = 6
 
 
+def _filter_text(cql2: dict[str, Any]) -> str:
+    """The CQL2-JSON text of a layer filter, whose length the parser limits."""
+    return json.dumps(cql2, ensure_ascii=False, separators=(",", ":"))
+
+
 async def compile_layer_filter(
     db: AsyncSession,
     dataset: Dataset,
@@ -108,7 +114,7 @@ async def compile_layer_filter(
     )
 
     try:
-        filter_expr = json.dumps(cql2, ensure_ascii=False, separators=(",", ":"))
+        filter_expr = _filter_text(cql2)
     except RecursionError as exc:
         raise ValueError("Invalid CQL2 expression: filter nests too deeply") from exc
     try:
@@ -124,6 +130,18 @@ async def compile_layer_filter(
     except HTTPException as exc:
         raise ValueError(str(exc.detail)) from exc
     return where_sql, binds
+
+
+def layer_filter_fault(exc: DBAPIError, cql2: dict[str, Any] | None) -> str | None:
+    """Say what is wrong with a layer's CQL2-JSON filter the database refused.
+
+    ``cql2`` already compiled. None when the filter isn't to blame for ``exc``.
+    """
+    if cql2 is None:
+        return None
+    from app.standards.ogc.filtering import cql2_fault_detail, parse_feature_cql2
+
+    return cql2_fault_detail(exc, parse_feature_cql2(_filter_text(cql2), "cql2-json"))
 
 
 def _filtered_ref(table_ref: str, layer_filter: LayerFilter | None) -> str:
