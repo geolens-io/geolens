@@ -1073,6 +1073,38 @@ async def test_applies_of_one_key_wait_for_its_lock(
     assert await _count(test_db_session, Map, "qgis-map-race") == 1
 
 
+async def test_a_key_taken_between_the_check_and_the_insert_answers_a050(
+    test_db_session, clean_tables
+):
+    """A writer that doesn't hold the key's lock can still win the insert."""
+    import app.core.db as db_module
+
+    admin = await _admin(test_db_session)
+    dataset_id = await _dataset(test_db_session, admin.id)
+    real = manifest_apply._refuse_unreadable_layers
+
+    async def after_another_map_takes_the_key(*args):
+        async with db_module.async_session() as other:
+            other.add(Map(name="First", created_by=admin.id, manifest_key="lost-key"))
+            await other.commit()
+        await real(*args)
+
+    with patch.object(
+        manifest_apply, "_refuse_unreadable_layers", after_another_map_takes_the_key
+    ):
+        response = await _apply(
+            test_db_session,
+            admin,
+            _map("lost-key", _layer(dataset_id=str(dataset_id))),
+        )
+
+    [lost] = response.maps
+    assert (lost.action, lost.map_id) == ("error", None)
+    assert _codes(lost) == [("A050", "error", None)]
+    assert await _count(test_db_session, Map, "lost-key") == 1
+    assert await _count(test_db_session, MapLayer, "lost-key") == 0
+
+
 # ---------------------------------------------------------------------------
 # Datasets and maps in one request
 # ---------------------------------------------------------------------------

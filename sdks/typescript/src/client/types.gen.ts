@@ -8698,7 +8698,7 @@ export type ManifestMap = {
     /**
      * Key
      *
-     * Stable map identity key, unique across the server. A key on a map the caller can't edit answers A050.
+     * Stable map identity key, unique per tenant, by default the whole server. A key on a map the caller can't edit answers A050.
      */
     key: string;
     /**

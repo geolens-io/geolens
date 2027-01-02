@@ -1,7 +1,8 @@
 # ADR-009: Manifest keys are unique across the server
 
-**Status:** accepted. **Scope:** how a publish manifest names the datasets,
-maps and map layers it creates, and who may reuse a name.
+**Status:** accepted, amended 2027-01-01: a map's key is unique per tenant.
+**Scope:** how a publish manifest names the datasets, maps and map layers it
+creates, and who may reuse a name.
 
 ## Context
 
@@ -50,3 +51,21 @@ which carries no `A050` code.
 
 Since a key outlives a transfer, whoever owns the map now controls what the
 next publish under that key does to it.
+
+## Amendment: a map's key is unique per tenant
+
+This decision didn't consider tenants. A map's manifest key is now unique
+within its tenant, so maps of two tenants can have the same key and a publish
+only ever finds its own tenant's map. Dataset keys were already looked up
+within the tenant.
+
+A single-organization install has one tenant, so nothing changes there: a key
+still names one map on the whole server. Within a tenant the rest of this
+decision stands. A second owner's use of a key answers `A050`, and keys per
+owner stay rejected for the reasons above.
+
+Two partial unique indexes enforce it, one for rows without a tenant and one
+for rows with one, as for dataset table names, collections and groups. The
+locks that serialize publishes of one key include the tenant in `multi_tenant`
+mode. Downgrading past migration 0122 restores the server-wide index, which
+fails once maps of two tenants share a key.

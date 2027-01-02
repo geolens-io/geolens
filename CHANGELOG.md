@@ -7,6 +7,11 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+### Changed
+
+- A map's manifest key is now unique per tenant instead of per server. An
+  install for one organization has one tenant, so its keys work as before.
+
 ## [1.38.1] - 2027-01-02
 
 This release fixes a security problem in CQL2 filters. Upgrade soon if people
