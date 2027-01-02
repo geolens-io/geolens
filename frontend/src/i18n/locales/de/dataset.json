@@ -227,6 +227,7 @@
     "gpkg": "GeoPackage",
     "geojson": "GeoJSON",
     "shp": "Shapefile",
+    "shpLimits": "Feldnamen und Texte können gekürzt werden. Mit GeoPackage bleiben sie vollständig erhalten.",
     "csv": "CSV",
     "parquet": "GeoParquet",
     "fgb": "FlatGeobuf",

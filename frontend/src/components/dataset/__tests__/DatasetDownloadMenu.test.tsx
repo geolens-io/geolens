@@ -27,6 +27,28 @@ describe('DatasetDownloadMenu', () => {
     );
   });
 
+  it('explains Shapefile limits before a keyboard user chooses the format', async () => {
+    vi.mocked(downloadExport).mockResolvedValue(undefined);
+    const user = userEvent.setup();
+    render(<DatasetDownloadMenu datasetId="ds-1" datasetName="Parks" geometryType="Polygon" />);
+    screen.getByRole('button', { name: 'Download' }).focus();
+    await user.keyboard('{Enter}');
+    const item = await screen.findByRole('menuitem', { name: 'Shapefile' });
+
+    expect(item).toHaveAccessibleName(item.textContent ?? '');
+    expect(item).toHaveAccessibleDescription(/field names and text/i);
+    expect(screen.getByText(/field names and text/i)).toBeVisible();
+    expect(screen.getByRole('menuitem', { name: 'GeoPackage' })).not.toHaveAccessibleDescription();
+    expect(downloadExport).not.toHaveBeenCalled();
+
+    await user.keyboard('{ArrowDown}{ArrowDown}');
+    expect(item).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(downloadExport).toHaveBeenCalledWith(
+      'ds-1', 'shp', 'Parks.zip', expect.any(AbortSignal), expect.any(Function),
+    );
+  });
+
   it('blocks repeat downloads until a transfer completes or is cancelled', async () => {
     vi.mocked(downloadExport).mockImplementationOnce((_id, _format, _name, signal) =>
       new Promise<void>((_, reject) => {
