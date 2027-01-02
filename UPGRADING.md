@@ -604,17 +604,26 @@ On a single-tenant server behind PgBouncer in transaction mode, every format but
 GeoParquet needs PgBouncer 1.20 or later. Behind RDS Proxy, which may refuse the
 startup option they send, those formats aren't covered.
 
-#### Stop the 1.38 workers before migration 0122
+#### Stop the 1.38 workers before migration 0123
 
-Releases after 1.38.0 run migration 0122, which changes the job queue tables. In
-a rolling upgrade, stop the 1.38 workers once their jobs have finished, before
-0122 runs. Waiting for the jobs alone isn't enough, because a running worker
-keeps fetching new ones. A 1.38 worker that fetches a job at the wrong moment
-can exit, and it can't start again on the newer schema. An import still running
-on a worker that exits or is stopped is lost if it outlasts the shutdown
-timeout. Start the new workers promptly afterwards. If 0122 stops on its lock
-timeout, run the same version again. `scripts/upgrade.sh` already stops the
-worker before it migrates.
+Releases after 1.38.1 run migration 0123, which changes the job queue tables. In
+a rolling upgrade, stop the 1.38 workers before 0123 runs. A 1.38 worker that
+fetches a job at the wrong moment can exit, and it can't start again on the
+newer schema. Waiting for the jobs alone isn't enough, because a running worker
+keeps fetching new ones.
+
+A stopping worker fetches no new jobs and gives its running ones
+`WORKER_SHUTDOWN_TIMEOUT` seconds to finish, 30 by default. An import that takes
+longer is lost. So pause imports and let the running ones finish before you stop
+the workers, or raise that setting before the upgrade. With Compose, raise the
+worker's `stop_grace_period` of 35 seconds too, or it is killed earlier. On
+Kubernetes, scale the workers to zero, and keep their
+`terminationGracePeriodSeconds` above the setting.
+
+Running instances of the 1.38 API can keep serving, but don't restart one after
+0123 has run: it won't start on the newer schema. Start the new workers promptly
+afterwards. If 0123 stops on its lock timeout, run the same version again.
+`scripts/upgrade.sh` already stops the worker before it migrates.
 
 ### Upgrading to 1.38.1
 

@@ -18,8 +18,8 @@ a wider row than its plan expects, and its worker would exit. So the upgrade
 first installs an interim fetch function that finds no job instead of waiting.
 A failed run can leave it behind: it also works on the schema before this one.
 
-Revision ID: 0122_procrastinate_lock_mode
-Revises: 0121_workspace_export_history
+Revision ID: 0123_procrastinate_lock_mode
+Revises: 0122_map_manifest_keys_per_tenant
 """
 
 from typing import Sequence, Union
@@ -27,8 +27,8 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0122_procrastinate_lock_mode"
-down_revision: Union[str, None] = "0121_workspace_export_history"
+revision: str = "0123_procrastinate_lock_mode"
+down_revision: Union[str, None] = "0122_map_manifest_keys_per_tenant"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

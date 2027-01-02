@@ -1,4 +1,4 @@
-"""Migration 0122 adds a column to the jobs table while the previous release fetches from it."""
+"""Migration 0123 adds a column to the jobs table while the previous release fetches from it."""
 
 from __future__ import annotations
 
@@ -17,9 +17,9 @@ _PATH = (
     Path(__file__).resolve().parents[1]
     / "alembic"
     / "versions"
-    / "0122_procrastinate_lock_mode.py"
+    / "0123_procrastinate_lock_mode.py"
 )
-_SPEC = importlib.util.spec_from_file_location("migration_0122", _PATH)
+_SPEC = importlib.util.spec_from_file_location("migration_0123", _PATH)
 assert _SPEC is not None and _SPEC.loader is not None
 migration = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(migration)

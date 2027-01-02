@@ -25,7 +25,7 @@ rules from pygeofilter (https://github.com/geopython/pygeofilter), Copyright (C)
 2021 EOX IT Services GmbH, under the MIT License reproduced in that file.
 
 The job queue schema and function bodies in 0002_procrastinate.py,
-0108_procrastinate_fetch_job_null_lock.py and 0122_procrastinate_lock_mode.py
+0108_procrastinate_fetch_job_null_lock.py and 0123_procrastinate_lock_mode.py
 (backend/alembic/versions/), and the queries quoted in the queue tests, are
 copied or adapted from procrastinate
 (https://github.com/procrastinate-org/procrastinate). They are licensed under
