@@ -1020,7 +1020,8 @@ jobs:
           # Run the backup image — it connects to $SRC, runs pg_dump, archives
           # /staging, and uploads BOTH to MinIO via the image's SigV4 uploader
           # (the shipped behaviour being proven here).
-          # --network host lets the container reach the postgres + minio services.
+          # --network host lets the container reach the postgres service and the
+          # MinIO container on their published ports.
           # Array form keeps the run_args readable while putting docker run and
           # the image name on a single line.
           run_args=(
@@ -1170,8 +1171,8 @@ jobs:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
           MINIO_CONTAINER: ci-minio
         run: |
-          # A SKIP line means Docker or a service container was missing and
-          # nothing was asserted.
+          # A SKIP line means Docker, the postgres service or the MinIO container
+          # was missing and nothing was asserted.
           set -o pipefail
           bash scripts/tests/test-backup-nonroot.sh | tee /tmp/backup-nonroot.log
           if grep -q '^SKIP:' /tmp/backup-nonroot.log; then
