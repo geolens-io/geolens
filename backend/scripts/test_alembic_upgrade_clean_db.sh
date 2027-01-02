@@ -341,13 +341,31 @@ docker exec "${RESTORE_ID}" dropdb -U "${PG_USER}" "${PG_DB}"
 restored="$(docker exec "${RESTORE_ID}" psql -XqAt -v ON_ERROR_STOP=1 \
   -U geolens_oc_tile_cycle -d "${PG_DB}" -c "
     SET ROLE ${TENANT_READER};
-    SELECT name FROM ${TENANT_SCHEMA}.legacy_features
-    WHERE id = 1
-      AND (SELECT relowner FROM pg_class WHERE oid = '${TENANT_SCHEMA}.legacy_features'::regclass)
-          = '${TENANT_WRITER}'::regrole
-      AND NOT has_table_privilege(current_user, '${TENANT_SCHEMA}.legacy_features', 'INSERT,UPDATE,DELETE');")"
+    SELECT feature.name FROM ${TENANT_SCHEMA}.legacy_features AS feature
+    WHERE feature.id = 1
+      AND (SELECT relowner FROM pg_class WHERE oid = feature.tableoid)
+          = '${TENANT_WRITER}'::regrole;")"
 if [ "${restored}" != "Legacy feature" ]; then
-  echo "FAIL: fresh restore did not preserve tenant data, writer ownership or read-only access" >&2
+  echo "FAIL: fresh restore did not preserve tenant data or writer ownership" >&2
+  exit 1
+fi
+
+# pg_has_role includes the login itself and gateway roles it does not inherit.
+writes="$(docker exec "${RESTORE_ID}" psql -XqAt -v ON_ERROR_STOP=1 \
+  -U geolens_oc_tile_cycle -d "${PG_DB}" -c "
+    SET ROLE ${TENANT_READER};
+    SELECT DISTINCT role.rolname || ' ' || privilege
+    FROM ${TENANT_SCHEMA}.legacy_features AS feature, pg_roles AS role,
+      unnest(ARRAY['INSERT','UPDATE','DELETE','TRUNCATE']) AS privilege
+    WHERE pg_has_role(session_user, role.oid, 'SET')
+      AND CASE WHEN privilege IN ('INSERT','UPDATE')
+        THEN has_any_column_privilege(role.oid, feature.tableoid, privilege)
+        ELSE has_table_privilege(role.oid, feature.tableoid, privilege)
+      END
+    ORDER BY 1;")"
+if [ -n "${writes}" ]; then
+  echo "FAIL: the tile login can write to ${TENANT_SCHEMA}.legacy_features as:" >&2
+  echo "${writes}" >&2
   exit 1
 fi
 

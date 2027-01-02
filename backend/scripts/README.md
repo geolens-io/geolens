@@ -39,7 +39,8 @@ role definitions and memberships without passwords. It withholds
 `geolens_tenant_provisioner` to verify that a strict restore fails, then
 restores the same dump with the role present. It checks that the tenant
 writer still owns the table and the tile login can read the feature
-through the tenant reader without gaining write access.
+through the tenant reader. Neither the login nor any role it can switch to
+may insert, update, delete or truncate, even on a single column.
 
 ### Prerequisites
 
