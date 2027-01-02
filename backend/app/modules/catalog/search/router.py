@@ -51,6 +51,7 @@ from app.standards.ogc.filtering import (
     build_queryables_response,
     build_record_schema_response,
     cql2_fault_detail,
+    parse_cql2_filter,
 )
 from app.standards.ogc.utils import (
     build_url,
@@ -260,7 +261,11 @@ async def _handle_search(
             embedding=embedding,
         )
     except DBAPIError as exc:
-        detail = cql2_fault_detail(exc) if filters.cql2_filter else None
+        detail = None
+        if filters.cql2_filter:
+            detail = cql2_fault_detail(
+                exc, parse_cql2_filter(filters.cql2_filter, filters.cql2_filter_lang)
+            )
         if detail is None and isinstance(exc, DataError):
             detail = "Invalid spatial filter geometry"
         if detail is None:

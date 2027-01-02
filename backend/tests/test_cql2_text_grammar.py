@@ -475,6 +475,17 @@ async def test_a_long_run_of_one_operator_is_one_level(
     assert await _srids(client, route, titled, expr) == {2263}
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", CATALOG_ROUTES)
+async def test_a_run_too_long_to_translate_is_a_400(client: AsyncClient, route: str):
+    expr = " OR ".join(["srid=1"] * 1_000)
+
+    resp = await client.get(route, params={"filter": expr})
+
+    assert resp.status_code == 400, resp.text[:200]
+    assert resp.json()["detail"] == "Invalid CQL2 expression: filter nests too deeply"
+
+
 # What the carried rules correct, with a filter that names the intended grouping
 # (or the unescaped value) in a form the installed grammar already reads.
 CARRIED_FOR = [

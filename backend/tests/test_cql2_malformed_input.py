@@ -5,6 +5,7 @@ import random
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.exc import InternalError
 
 from app.modules.catalog.datasets.domain.models import Dataset
 
@@ -244,6 +245,57 @@ async def test_an_unusable_geometry_on_the_items_route_is_a_400(
         )
         assert resp.status_code == 400, resp.text
         assert resp.json()["detail"] == "Invalid spatial filter geometry"
+
+
+class _TableSwapped(Exception):
+    sqlstate = "XX000"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("route", ["search", "records", "features"])
+@pytest.mark.parametrize("lang", ["cql2-text", "cql2-json"])
+async def test_an_internal_database_error_blames_only_a_spatial_filter(
+    client: AsyncClient,
+    filter_dataset: Dataset,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    lang: str,
+):
+    """PostGIS and PostgreSQL's own faults share one SQLSTATE."""
+
+    async def fail(*args, **kwargs):
+        raise InternalError(
+            "SELECT", {}, _TableSwapped("could not open relation with OID 12345")
+        )
+
+    monkeypatch.setattr("app.modules.catalog.search.router.search_dataset_page", fail)
+    monkeypatch.setattr("app.standards.ogc.router.get_features", fail)
+    name = "cat" if route == "features" else "srid"
+    plain, spatial = {
+        "cql2-text": (
+            f"{name} = 1 OR NOT {name} IN (2, 3)",
+            f"{name} = 1 OR NOT S_INTERSECTS(geometry, POINT(1 2))",
+        ),
+        "cql2-json": (
+            json.dumps({"op": "=", "args": [{"property": name}, 1]}),
+            json.dumps(
+                {
+                    "op": "s_intersects",
+                    "args": [
+                        {"property": "geometry"},
+                        {"type": "Point", "coordinates": [1, 2]},
+                    ],
+                }
+            ),
+        ),
+    }[lang]
+    url = _routes(filter_dataset)[route]
+
+    resp = await client.get(url, params={"filter": spatial, "filter-lang": lang})
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["detail"] == "Invalid spatial filter geometry"
+    with pytest.raises(InternalError):
+        await client.get(url, params={"filter": plain, "filter-lang": lang})
 
 
 @pytest.mark.anyio

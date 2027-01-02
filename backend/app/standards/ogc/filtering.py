@@ -574,16 +574,41 @@ def _translation_detail(exc: Exception) -> str:
     return f"Invalid CQL2 expression: {exc}"
 
 
-def cql2_fault_detail(exc: DBAPIError) -> str | None:
+def _tests_geometry(ast_root: Any) -> bool:
+    """Whether a parsed filter holds a spatial predicate or a geometry literal."""
+    from pygeofilter import ast as pgf_ast
+    from pygeofilter import values as pgf_values
+
+    spatial = (
+        pgf_ast.SpatialComparisonPredicate,
+        pgf_ast.SpatialDistancePredicate,
+        pgf_ast.Relate,
+        pgf_ast.BBox,
+        pgf_values.Geometry,
+        pgf_values.Envelope,
+    )
+    pending = [ast_root]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, spatial):
+            return True
+        if isinstance(node, list):
+            pending.extend(node)
+        elif isinstance(node, pgf_ast.Node):
+            pending.extend(node.get_sub_nodes() or ())
+    return False
+
+
+def cql2_fault_detail(exc: DBAPIError, ast_root: Any) -> str | None:
     """Return the 400 detail for a database error that a CQL2 filter caused.
 
-    None when the filter isn't to blame. Call it only for a statement that
-    carries a caller's filter. The same codes can come from a fault of our own,
+    ``ast_root`` is the parsed filter the failed statement carried. None when
+    the filter isn't to blame. The same codes can come from a fault of our own,
     so each refusal is logged.
     """
     if is_caller_type_fault(exc):
         detail = "CQL2 filter is not evaluable against this collection's property types"
-    elif sqlstate(exc) == GEOMETRY_FAULT_SQLSTATE:
+    elif sqlstate(exc) == GEOMETRY_FAULT_SQLSTATE and _tests_geometry(ast_root):
         detail = "Invalid spatial filter geometry"
     else:
         return None

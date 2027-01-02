@@ -1174,7 +1174,7 @@ async def get_collection_items(
     except DBAPIError as exc:
         # Filter type faults are caller errors; operational failures remain
         # retryable. DBAPIError also covers asyncpg bind errors with no narrower subclass.
-        if cql2_where is not None and (detail := cql2_fault_detail(exc)):
+        if cql2_where is not None and (detail := cql2_fault_detail(exc, filter_ast)):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
         if property_filters and is_caller_type_fault(exc):
             raise HTTPException(

@@ -77,7 +77,8 @@ TYPE_FAULT_SQLSTATES = frozenset(
 )
 
 # internal_error, which PostGIS also reports for a geometry it can't use: a ring
-# with too few points, or two geometries in different SRIDs.
+# with too few points, or two geometries in different SRIDs. PostgreSQL's own
+# faults carry it too, so it blames a caller only where they sent a geometry.
 GEOMETRY_FAULT_SQLSTATE = "XX000"
 
 

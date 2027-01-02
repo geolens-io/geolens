@@ -1402,7 +1402,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     "backend/app/core/db/tenant_adoption.py": 1233,
     # CQL2 parsing, its depth limit, feature-filter validation, record-filter literal
     # handling and the requester's spatial extent share one pygeofilter AST.
-    "backend/app/standards/ogc/filtering.py": 1418,
+    "backend/app/standards/ogc/filtering.py": 1443,
     # Auth routes (sign-in, sessions, API keys, password) share one router and its
     # rate-limit and cookie helpers.
     "backend/app/modules/auth/router.py": 1589,
@@ -1535,7 +1535,7 @@ _MODULE_LOC_CAPS: dict[str, int] = {
     # Native search and OGC Records share visibility, query parsing and pagination;
     # the collections routes also answer under the desktop entry's gate, and the
     # facet counts take the search's dates and needs_attention.
-    "backend/app/modules/catalog/search/router.py": 1523,
+    "backend/app/modules/catalog/search/router.py": 1528,
     # STAC endpoints share visibility, extent, lineage and pagination conformance rules;
     # search builds GET or POST paging links from the same filters.
     "backend/app/standards/stac/router.py": 1939,
