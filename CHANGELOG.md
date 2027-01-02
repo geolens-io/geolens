@@ -7,8 +7,39 @@ and releases use semantic versioning.
 
 ## [Unreleased]
 
+## [1.38.1] - 2027-01-02
+
+This release fixes a security problem in CQL2 filters. Upgrade soon if people
+outside your organization can reach your instance. An instance on 1.38.0 moves
+to 1.38.1 with no migration.
+
+**Upgrading from 1.38.0?** Read requests now stop after 60 seconds, and some
+CQL2 filters that 1.38.0 accepted get a `400`. See
+[Upgrading to 1.38.1](UPGRADING.md#upgrading-to-1381).
+
+### Security
+
+- A CQL2 filter sent to catalog search, the OGC API or another dataset route
+  could use enough processor time or memory to make the API unavailable. The
+  catalog routes take filters without a sign-in. This affects 1.2.0 to
+  1.38.0. The server now checks a filter before it builds a query, limits what
+  one filter can ask for, and no longer keeps each filter's statement in
+  memory. Many filtered requests can still load the server, so keep a request
+  limit in front of a public instance.
+
 ### Changed
 
+- CQL2 filters are checked more strictly, and some that 1.38.0 accepted now get
+  a `400`. A timestamp in CQL2 JSON must be a full date, such as `2026-05-01`,
+  or a date and time, such as `2026-05-01T12:00:00Z`. Arithmetic takes only
+  numbers and properties, and a comparison can't be used as a value except in
+  `IS NULL`. A catalog filter can test the geometry at most 20 times, a
+  geometry collection in CQL2 text can nest at most five levels, and a `bbox`
+  in CQL2 JSON takes only numbers. Filters the web app builds aren't affected,
+  apart from a partial date such as `2024` in the filter of a large clustered
+  layer, when the dataset's column list is missing that column. The CLI and
+  the GeoLens QGIS plugin send none. See
+  [Upgrading to 1.38.1](UPGRADING.md#check-scripts-that-send-cql2-filters).
 - Each database query of a read request now stops after 60 seconds instead of
   300. Signed-in callers and API keys no longer keep 300 seconds for reads, as
   the 1.32 entry said they would. This covers GET and HEAD requests,
@@ -9790,7 +9821,8 @@ regression-covered fixes:
 - Initial public release of the GeoLens catalog, API, map builder, CLI, SDKs,
   Docker development stack, and public documentation entrypoints.
 
-[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.38.0...HEAD
+[Unreleased]: https://github.com/geolens-io/geolens/compare/v1.38.1...HEAD
+[1.38.1]: https://github.com/geolens-io/geolens/compare/v1.38.0...v1.38.1
 [1.38.0]: https://github.com/geolens-io/geolens/compare/v1.37.0...v1.38.0
 [1.37.0]: https://github.com/geolens-io/geolens/compare/v1.36.0...v1.37.0
 [1.36.0]: https://github.com/geolens-io/geolens/compare/v1.35.0...v1.36.0

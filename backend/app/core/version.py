@@ -5,7 +5,7 @@ from importlib import metadata
 # Images and uv checkouts install no backend distribution, so this is the
 # version they report. `make bump` rewrites it and `make version-check` holds it
 # to the other version sites.
-_FALLBACK_APP_VERSION = "1.38.0"
+_FALLBACK_APP_VERSION = "1.38.1"
 
 
 def app_version() -> str:
