@@ -51,6 +51,8 @@ and releases use semantic versioning.
 - A filtered cluster tile no longer leaves its database statement prepared on
   the tile connection. Each new filter kept one there, up to 100 on a
   connection.
+- Arithmetic in a CQL2 filter now accepts `-9223372036854775808`, the lowest
+  `bigint` value. It was refused as out of range.
 
 ## [1.38.1] - 2027-01-02
 
