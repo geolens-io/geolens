@@ -20,7 +20,7 @@
 # scoped entry + rationale in .trivyignore.yaml). The official postgis/postgres
 # entrypoint runs as root only to initdb/chown on first boot, then drops to the
 # unprivileged `postgres` user via setpriv for the server process.
-FROM --platform=linux/amd64 postgis/postgis:18-3.6@sha256:4a43e3c3e5d55b9208240fc71db543b79c638766280c625a425bd0a2390989c4
+FROM --platform=linux/amd64 postgis/postgis:18-3.7@sha256:5444531ee802df86c55f9c9b36f95b1c56b99768278c48105e9e927fe8359a7a
 
 # PGDG can offer newer extension scripts while holding back their native
 # library. Upgrade the pair only with the digest-pinned PostGIS base.
