@@ -4,9 +4,10 @@ import json
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy.exc import InternalError
+from sqlalchemy.exc import DBAPIError, InternalError
 
 from app.modules.catalog.datasets.domain.models import Dataset
+from app.standards.ogc.filtering import MAX_FEATURE_FILTER_LENGTH
 
 from tests.factories import get_user_id
 from tests.test_analysis_layer_filter import KEEP, _create_points, _create_squares
@@ -117,6 +118,63 @@ async def test_a_mask_layer_filter_answers_422(
 
     assert resp.status_code == 422, resp.text
     assert resp.json()["detail"] == _REFUSED
+
+
+# Within the length limit as the request is compiled, and past it with the spaces
+# and escapes json.dumps adds by default.
+_LONG = {
+    "op": "or",
+    "args": [{"op": "=", "args": [{"property": "kind"}, "\u4fdd\u7559"]}] * 190,
+}
+
+
+async def test_a_long_filter_keeps_the_answer_for_its_geometry(
+    client: AsyncClient, points: Dataset
+):
+    long = {"op": "and", "args": [_LONG, ONE_POSITION]}
+    compact = json.dumps(long, ensure_ascii=False, separators=(",", ":"))
+    assert len(compact) < MAX_FEATURE_FILTER_LENGTH < len(json.dumps(_LONG))
+
+    rows = await _rows(client, points, long)
+    assert (rows.status_code, rows.json()["detail"]) == (400, _REFUSED)
+
+    view = await _count_in_view(client, points, long)
+    assert view.status_code == 422, view.text
+    assert view.json()["detail"] == {"code": "query_data_error", "message": _REFUSED}
+
+
+class _Canceled(Exception):
+    sqlstate = "57014"
+
+
+async def test_a_long_filter_that_times_out_is_a_503(
+    client: AsyncClient,
+    admin_auth_header: dict,
+    points: Dataset,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    async def time_out(*args, **kwargs):
+        raise DBAPIError("SELECT", {}, _Canceled("canceling statement"))
+
+    api = "app.modules.catalog.datasets.api"
+    monkeypatch.setattr(f"{api}.router_data.get_dataset_rows", time_out)
+    monkeypatch.setattr(f"{api}.router_analysis.resolve_source_feature_count", time_out)
+
+    rows = await _rows(client, points, _LONG)
+    assert rows.status_code == 503, rows.text
+
+    saved = await client.post(
+        f"/datasets/{points.id}/analysis/materialize/",
+        json={
+            "operation": "buffer",
+            "distance_meters": 10,
+            "title": "Buffer",
+            "filter": _LONG,
+        },
+        headers=admin_auth_header,
+    )
+    assert saved.status_code == 503, saved.text
+    assert saved.json()["detail"] == rows.json()["detail"]
 
 
 class _TableSwapped(Exception):

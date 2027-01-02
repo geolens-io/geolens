@@ -45,9 +45,10 @@ and releases use semantic versioning.
   dataset exports now work in every format. Before, PgBouncer refused the
   statement timeout that all formats but GeoParquet sent as a connection option.
 - A filter with a geometry PostGIS can't use, such as a line with one point, now
-  gets a `400` from a dataset's table rows. An aggregate with a `bbox`, and an
-  analysis that is being saved or reads a mask layer, now answer `422`. They
-  answered `500` before. The message says the filter's geometry is invalid.
+  gets a `400` from a dataset's table rows. An aggregate with a `bbox`, an
+  analysis with a mask layer, and saving an analysis that checks the layer's
+  size first now answer `422`. They answered `500` before. The message says the
+  filter's geometry is invalid.
 - A filtered cluster tile no longer leaves its database statement prepared on
   the tile connection. Each new filter kept one there, up to 100 on a
   connection.
